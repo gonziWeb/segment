@@ -9,6 +9,11 @@
 #include <stdlib.h>
 #include <math.h>
 #include <sys/stat.h>
+#include <fcntl.h>
+#include <poll.h>
+#include <pthread.h>
+#include <unistd.h>
+#include <errno.h>
 #include "engine.c"          /* the types, the parameter tables and the pure helpers (this copy plays nothing) */
 #include "sb_api.h"
 #include "amb_bridge.h"
@@ -41,7 +46,7 @@
 
 #define SW 640
 #define SH 480
-#define APP_VERSION "0.6"
+#define APP_VERSION "0.7"
 
 /* ------------------------------------------------------------------ colours --- */
 typedef struct { uint8_t r, g, b; } rgb_t;
@@ -1873,6 +1878,165 @@ static void live_input(int b, int ev)
     if (ui.live_rec && !pl && !ui.live_down) move_step(ph, 1);   /* step entry: the next step */
 }
 
+/* ---- USB MIDI in (a keyboard on the OTG port: ALSA's raw MIDI, /dev/snd/midiC*D*). A thread reads it and plays at
+ * once, under the audio lock: the notes on the track picked (a drum track: notes 36.. = its lanes, the MPK's pads),
+ * recorded as LIVE records them when REC is on (LIVE screen, B); the knobs (CC 1..8, or 70..77) turn the track's
+ * ENG settings 1..8 (AMB-1: the knobs of its page) */
+static volatile int midi_on;                     /* a MIDI device is open */
+static char midi_name[48];
+static volatile int midi_toast_req;              /* (the thread asks the UI to show midi_name) */
+static int midi_held[128], midi_start[128], midi_ph[128], midi_down;
+static void sbx_midi_note(int note, int vel)         /* (audio locked) */
+{
+    int ph = CP();
+    if (ph >= NPHYS || note < 0 || note > 127) return;
+    track_t *t = PT(ph);
+    int drm = ph_type(ph) == TT_DRM, len = (int)trk_len(t);
+    int pos = ph_api(ph)->position(ph_k(ph)), pl = playing() && pos >= 0;
+    if (vel > 0) {
+        if (drm) {
+            int lane = note >= 36 && note < 36 + DRUM_LANES ? note - 36 : note % DRUM_LANES;
+            ph_api(ph)->drum_hit(ph_k(ph), (uint32_t)lane, (uint32_t)vel);
+            ui.lane[ph] = lane;
+            if (ui.live_rec) {
+                int st = pl ? pos : ui.step[ph];
+                if (!dstep_has(&t->dstep[st], (uint32_t)lane)) dstep_set(&t->dstep[st], (uint32_t)lane, vel > 110 ? LV_HARD : LV_NORM, 0);
+                ui.dirty = 1;
+                if (!pl) move_step(ph, 1);
+            }
+            return;
+        }
+        if (midi_held[note]) ph_api(midi_ph[note])->note_off(ph_k(midi_ph[note]), (uint32_t)note);
+        else midi_down++;
+        midi_held[note] = 1;
+        midi_ph[note] = ph;
+        midi_start[note] = pl ? pos : ui.step[ph];
+        ph_api(ph)->note_on(ph_k(ph), (uint32_t)note, (uint32_t)vel);
+        ui.last_note[ph] = note;
+        return;
+    }
+    if (!midi_held[note]) return;                /* (a drum lane, or not ours) */
+    int hp = midi_ph[note];
+    midi_held[note] = 0;
+    if (midi_down > 0) midi_down--;
+    ph_api(hp)->note_off(ph_k(hp), (uint32_t)note);
+    if (ui.live_rec && hp == ph && !drm) {
+        int st = midi_start[note], L = 1;
+        if (pl) L = ((pos - st) % len + len) % len + 1;
+        if (note_add(t, st, note)) note_set_len(t, st, note, L);
+        ui.dirty = 1;
+        if (!pl && !midi_down) move_step(ph, 1);   /* step entry: the next step once every key is up */
+    }
+}
+static void sbx_midi_cc(int cc, int val)           /* (audio locked) */
+{
+    int k = cc >= 1 && cc <= 8 ? cc - 1 : cc >= 70 && cc <= 77 ? cc - 70 : -1, ph = CP();
+    if (k < 0 || ph > NPHYS) return;
+    if (ph == PH_AMB) {
+        if (k >= 4 || ui.amb_page >= AMB_NPAGE - 1) return;
+        int id = AMB_KP[ui.amb_page][k], v, lo, hi;
+        char t[24];
+        amb_knob_get(id, &v, &lo, &hi, t);
+        amb_knob_turn(id, lo + (hi - lo) * val / 127 - v);
+        ui.amb_knob = k;
+        return;
+    }
+    if (ph_type(ph) != TT_SYN) return;
+    const param_desc_t *d = row_desc(ph, P_E0 + k);
+    if (!d->label || !d->label[0] || d->max <= d->min) return;
+    row_set(ph, P_E0 + k, d->min + (d->max - d->min) * val / 127);
+    ui.dirty = 1;
+}
+static void midi_byte(uint8_t b)                 /* a byte from the device: running status, notes and CCs */
+{
+    static uint8_t st, d[2];
+    static int n;
+    if (b >= 0xF8) return;                        /* (realtime: clock, start... not followed) */
+    if (b & 0x80) { st = b < 0xF0 ? b : 0; n = 0; return; }
+    if (!st) return;
+    d[n++] = b;
+    int need = (st & 0xE0) == 0xC0 ? 1 : 2;
+    if (n < need) return;
+    n = 0;
+    lock();
+    switch (st & 0xF0) {
+    case 0x90: sbx_midi_note(d[0], d[1]); break;
+    case 0x80: sbx_midi_note(d[0], 0); break;
+    case 0xB0: sbx_midi_cc(d[0], d[1]); break;
+    default: break;
+    }
+    undo_check_hook();
+    unlock();
+}
+static int midi_open(char *name, int nlen)       /* the first raw MIDI port there is (SLOOPBOX_MIDI_DEV: a given one) */
+{
+    const char *fix = getenv("SLOOPBOX_MIDI_DEV");
+    if (fix) { snprintf(name, (size_t)nlen, "MIDI"); return open(fix, O_RDONLY | O_NONBLOCK); }
+    for (int c = 0; c < 8; c++)
+        for (int dv = 0; dv < 4; dv++) {
+            char p[64];
+            snprintf(p, sizeof p, "/dev/snd/midiC%dD%d", c, dv);
+            int fd = open(p, O_RDONLY | O_NONBLOCK);
+            if (fd < 0) continue;
+            char ip[64], id[64] = "";
+            snprintf(ip, sizeof ip, "/sys/class/sound/card%d/id", c);
+            FILE *f = fopen(ip, "r");
+            if (f) { if (fgets(id, sizeof id, f)) id[strcspn(id, "\n")] = 0; fclose(f); }
+            snprintf(p, sizeof p, "/proc/asound/card%d/usbid", c);
+            char ln[128] = "";
+            snprintf(ip, sizeof ip, "/proc/asound/cards");
+            if ((f = fopen(ip, "r"))) {            /* the card's long name: "AKAI MPK Mini Mk II at ..." */
+                char want[8];
+                snprintf(want, sizeof want, "%2d [", c);
+                while (fgets(ln, sizeof ln, f))
+                    if (!strncmp(ln, want, 4) && fgets(ln, sizeof ln, f)) {
+                        char *a = ln;
+                        while (*a == ' ') a++;
+                        char *at = strstr(a, " at ");
+                        if (at) *at = 0;
+                        a[strcspn(a, "\n")] = 0;
+                        snprintf(id, sizeof id, "%s", a);
+                        break;
+                    }
+                fclose(f);
+            }
+            snprintf(name, (size_t)nlen, "%s", id[0] ? id : "MIDI");
+            return fd;
+        }
+    return -1;
+}
+static void *midi_thread(void *arg)
+{
+    (void)arg;
+    for (;;) {
+        int fd = midi_open(midi_name, sizeof midi_name);
+        if (fd < 0) { midi_on = 0; usleep(1000000); continue; }
+        midi_on = 1;
+        midi_toast_req = 1;
+        for (;;) {
+            struct pollfd pf = {fd, POLLIN, 0};
+            int r = poll(&pf, 1, 1000);
+            if (r < 0) break;
+            if (r == 0) continue;
+            if (pf.revents & (POLLERR | POLLHUP | POLLNVAL)) break;
+            uint8_t buf[64];
+            ssize_t n = read(fd, buf, sizeof buf);
+            if (n <= 0) { if (n < 0 && errno == EAGAIN) continue; break; }
+            for (ssize_t i = 0; i < n; i++) midi_byte(buf[i]);
+        }
+        close(fd);
+        midi_on = 0;
+        midi_toast_req = 2;
+        lock();                                   /* (unplugged: no note left hanging) */
+        for (int nt = 0; nt < 128; nt++)
+            if (midi_held[nt]) { ph_api(midi_ph[nt])->note_off(ph_k(midi_ph[nt]), (uint32_t)nt); midi_held[nt] = 0; }
+        midi_down = 0;
+        unlock();
+        usleep(500000);
+    }
+    return 0;
+}
+
 /* the CHOP view of track ph: its user slot (0..2), -1 none (no SLICE, no CHOP kit, or BREAK) */
 static int chop_slot(int ph)
 {
@@ -3140,6 +3304,7 @@ static void draw_live(void)
     }
     draw_info(ui.live_rec ? (playing() ? "recording: notes go in as you hold them" : "step entry: each note (or chord) takes a step")
                           : "REC off: just play");
+    if (midi_on) { char m[80]; snprintf(m, sizeof m, "MIDI: %.40s", midi_name); text_r(SW - 8, SH - 64, m, C_GREEN, 0); }
     if (drm) draw_footer2("LEFT UP RIGHT DOWN Y X A: kick snare clap hat open rim tom",
                           "B rec on/off  START play  L1/R1 track  SEL+L2/R2 undo/redo");
     else draw_footer2("LEFT UP RIGHT DOWN Y X A: the 7 notes of the scale (several: a chord)",
@@ -3371,6 +3536,7 @@ int main(int argc, char **argv)
     if (!adev) fprintf(stderr, "audio: %s\n", SDL_GetError());
     else SDL_PauseAudioDevice(adev, 0);
 
+    { pthread_t mt; pthread_create(&mt, 0, midi_thread, 0); pthread_detach(mt); }   /* USB MIDI in */
     SDL_GameControllerAddMappingsFromFile("gamecontrollerdb.txt");
     Uint32 autosave_t = SDL_GetTicks() + 60000;
     Uint32 test_end = 0;
@@ -3441,6 +3607,12 @@ int main(int argc, char **argv)
         }
         repeat_poll();
         ext_poll();
+        if (midi_toast_req) {
+            char m[80];
+            snprintf(m, sizeof m, midi_toast_req == 1 ? "MIDI: %s" : "MIDI: %s unplugged", midi_name);
+            midi_toast_req = 0;
+            toast(m);
+        }
         {   /* test hook: SLOOPBOX_KEYS="btn btn+btn ...", one every 300 ms from the first second */
             static const char *kp;
             static Uint32 kt;

@@ -1,4 +1,4 @@
-SEGMENT 0.6 - groovebox à la manette pour R36S (ArkOS)
+SEGMENT 0.7 - groovebox à la manette pour R36S (ArkOS)
 ======================================================
 (anciennement SLOOPBOX)
 
@@ -14,6 +14,11 @@ est propre à SEGMENT) :
 - HORTATOR (GPL-3.0) : 4 kits de batterie H.ANALOG, H.TRX, H.EFM, H.MODERN.
 - AMB-1 (charlesvestal/fm1-amb, MPL-2.0) de Charles Vestal : machine ambient
   générative inspirée de Music for Airports.
+
+NOUVEAU DANS LA 0.7
+-------------------
+- Clavier MIDI USB (testé avec un Akai MPK Mini) branché sur le port OTG :
+  voir CLAVIER MIDI.
 
 NOUVEAU DANS LA 0.6
 -------------------
@@ -212,6 +217,21 @@ sont propres à chaque pattern. A : jouer le pattern (en lecture : il part à
 la mesure suivante). Y copier, X coller (2 fois). CHAIN : une suite de 16
 cases ; A tenu + croix pour choisir, Y pour activer l'enchaînement.
 AMB-1 continue de jouer quand on change de pattern.
+
+CLAVIER MIDI
+------------
+Branche le clavier sur le port USB-C marqué OTG (à droite sous la console,
+pas le port DC) avec un câble ou adaptateur OTG qui fait passer les données.
+SEGMENT le trouve tout seul, même branché en cours de route : un message
+« MIDI: ... » s'affiche, et l'écran LIVE montre son nom.
+- Les touches jouent la piste choisie (L1/R1), avec la vélocité.
+- Sur une piste batterie : les notes à partir de C2 (36) sont les voies 1 à 16,
+  donc les pads du MPK jouent kick, snare... (ou les tranches d'un kit CHOP).
+- Enregistrer : écran LIVE, B = REC. En lecture, les notes entrent avec la
+  durée où tu les tiens ; à l'arrêt, chaque note (ou accord) remplit un pas
+  puis avance. Tout s'annule avec SELECT + L2.
+- Les 8 potards (CC 1 à 8, ou 70 à 77) règlent les 8 réglages ENG de la piste
+  (page SOUND) ; sur AMB-1, les 4 premiers tournent les potards de sa page.
 
 SAMPLES (tes propres sons)
 --------------------------
