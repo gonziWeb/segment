@@ -1,0 +1,4 @@
+Mets ici tes fichiers .wav (ou des dossiers de .wav pour faire des kits).
+Ensuite : écran FILE > SAMPLE USR1 (à USR4) > A pour les charger, puis sur une
+piste synthé : SOUND > ENGINE = SAMPLE, SET = USR1.
+Détails dans ../LISEZMOI.txt (section SAMPLES).

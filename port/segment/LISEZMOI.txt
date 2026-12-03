@@ -1,0 +1,288 @@
+SEGMENT 0.6 - groovebox à la manette pour R36S (ArkOS)
+======================================================
+(anciennement SLOOPBOX)
+
+Moteurs sonores (tous recompilés pour Linux, l'interface 640x480 + manette
+est propre à SEGMENT) :
+- SLOOP (isod89/sloop-fm1, GPL-3.0), basé sur Felucca de Leo Kuroshita /
+  Hügelton Instruments : 12 moteurs, leurs presets, kits de batterie, effets,
+  séquenceur.
+- TONITOR (GPL-3.0) : 8 moteurs T.FM, ANIMA, CALIGULA, RUSSOLO, DRUID,
+  BAYAREA, HIVE, OBRADOR.
+- JIANT (GPL-3.0) : moteur ANIMAL.
+- GR!MM (GPL-3.0) : moteur CHOIR (choeur grégorien / nonnes / cathédrale).
+- HORTATOR (GPL-3.0) : 4 kits de batterie H.ANALOG, H.TRX, H.EFM, H.MODERN.
+- AMB-1 (charlesvestal/fm1-amb, MPL-2.0) de Charles Vestal : machine ambient
+  générative inspirée de Music for Airports.
+
+NOUVEAU DANS LA 0.6
+-------------------
+- Coupes à la main dans la vue CHOP : déplacer, ajouter, supprimer les
+  coupes d'un break (voir CHOP). Elles sont gardées dans le projet.
+- Kits CHOP U1 à U3 sur les pistes batterie : la voie 1 joue la tranche 1,
+  la voie 2 la tranche 2... Le break se rejoue dans la grille de batterie.
+- Un dossier de .wav chargé dans USR1..4 est aussi un kit de batterie
+  (KIT = USR1 à USR4) : la voie 1 joue le 1er son, la 2 le 2e...
+
+NOUVEAU DANS LA 0.5
+-------------------
+- Écran FX : les effets punch-in de SLOOP (27 effets sur tout le mix, façon
+  Pocket Operator : on tient un bouton, on relâche, le son revient).
+- CHOP : le moteur SLICE découpe un break (en 4, 8, 16, 32 parts ou AUTO sur
+  les frappes), avec la forme d'onde et les coupes sur la page SOUND.
+- Nouvel écran AMB-1, inspiré de son écran sur le FM-1 : le jardin en
+  anneaux, les couches, et des pages de 4 potards (voir plus bas).
+
+NOUVEAU DANS LA 0.4
+-------------------
+- Nouveau nom : SEGMENT. Au premier lancement, tes projets de
+  ports/sloopbox/projects/ sont recopiés. Tu peux ensuite supprimer
+  SloopBox.sh et le dossier sloopbox/.
+- Tes propres samples : dossier ports/segment/samples/ (voir SAMPLES).
+- BUTTON SETUP (écran FILE) : si A/B ou X/Y sont inversés, l'appli te
+  demande d'appuyer sur chaque bouton selon sa position.
+- Look façon Game & Watch couleur (dans l'esprit de Monolith) : écran LCD
+  vert sauge, segments et textes qui projettent leur ombre, polices en
+  pixels, chiffres 7 segments (tempo, numéros de pas), réglages en
+  graduations, icônes de pistes, une couleur par piste.
+
+CORRIGÉ DANS LA 0.3.3
+---------------------
+- Le bourdonnement de la 0.3 qui montait à chaque bouton : le mixage final
+  lisait encore les tampons des 4 moteurs de la 0.2, dont 3 n'existent plus.
+  Il additionnait donc au son des données de l'interface.
+- Le son est calculé sur un seul coeur (réglable : audio_cores dans
+  segment.cfg). Le pourcentage en haut à droite est la charge du son : au-delà
+  de 90 %, ça craque.
+- Les projets enregistrés avec la 0.3 ne se rechargent pas.
+
+NOUVEAU DANS LA 0.3
+-------------------
+- Un seul moteur pour les 16 pistes (12 synthés + 4 batteries). Chaque piste a son propre son, ses niveaux et ses envois.
+- ANNULER / RÉTABLIR : SELECT + L2 / SELECT + R2 (32 niveaux).
+- AIDE : garde SELECT enfoncé (sans autre bouton) pour voir tous les
+  raccourcis. Deux lignes d'aide en bas de chaque écran.
+- Menu du pas (X) : CHANCE (probabilité), PLAY ON PASS (conditions A:B,
+  ex. 1:2 = un tour sur deux), COPY / PASTE du pas, de la page ou de la
+  piste, CLEAR PAGE, SHIFT TRACK, EUCLID (batterie), TRANSPOSE PAGE (synthé).
+- Mode gamme : SOUND > KEY > SCALE et ROOT. Le curseur et les notes
+  déplacées restent dans la gamme, les notes hors gamme sont assombries.
+- Écran LIVE : jouer et enregistrer en direct à la manette.
+- 10 nouveaux moteurs de synthé et 4 kits de batterie (voir plus haut).
+- FILL passe sur SELECT + Y (tenu).
+Les projets de la 0.2 ne se rechargent pas dans la 0.3 (format changé).
+
+INSTALLATION
+------------
+1. Éteins la console et mets la carte SD dans le PC.
+2. Copie Segment.sh et le dossier segment/ dans le dossier ports/
+   de la partition EASYROMS (remplace l'ancienne version si tu l'avais).
+3. Rallume : SEGMENT est dans la section Ports.
+Les projets vont dans ports/segment/projects/, tes samples dans
+ports/segment/samples/, le log dans ports/segment/log.txt (utile si ça ne
+démarre pas).
+
+PARTOUT
+-------
+START               lecture / stop
+L1 / R1             piste précédente / suivante
+SELECT + gauche/droite  changer d'écran (SEQ, LIVE, FX, SOUND, MIX, TRACKS,
+                    PATTERN, FILE)
+SELECT + haut/bas   tempo -1 / +1
+SELECT + L1/R1      pattern précédent / suivant (à la mesure suivante)
+SELECT + A          mute de la piste
+SELECT + B          solo de la piste
+SELECT + X (x2)     effacer la piste
+SELECT + L2 / R2   annuler / rétablir
+SELECT + Y (tenu)   FILL (joue les pas en condition FILL)
+SELECT (tenu seul)  aide : tous les raccourcis
+SELECT + START (x2) quitter (sauvegarde automatique)
+
+ÉCRAN TRACKS (ajouter des pistes)
+---------------------------------
+En bas de la liste : + ADD SYNTH TRACK, + ADD DRUM TRACK, + ADD AMB-1.
+A sur une de ces lignes ajoute la piste (appuie plusieurs fois pour en
+ajouter plusieurs). Sur une piste : A l'ouvre, X (x2) la retire,
+Y tenu + haut/bas la déplace dans la liste.
+Les pistes s'appellent S1, S2... (synthés), D1... (batteries) et AMB.
+
+ÉCRAN SEQ - pistes synthé (piano roll)
+--------------------------------------
+Croix               déplacer le curseur (pas / note)
+A                   poser une note ; sur une note existante : la supprimer
+A tenu + croix      déplacer la note (hauteur ou pas), avec sa durée
+B tenu + gauche/droite  raccourcir / allonger LA note sous le curseur
+B tenu + haut/bas   vélocité
+Y                   accent -> slide -> accent+slide -> rien
+L2 / R2             curseur une octave plus bas / haut
+X                   menu du pas (voir plus bas)
+Chaque note d'un accord a sa propre durée : une basse tenue sous une mélodie,
+un accord qui se défait note par note... Jusqu'à 4 notes jouent en même temps
+sur un pas. En mode de voix MONO ou LEGATO (SOUND > VOICE), une seule note
+joue à la fois. Les pages (pas 17-64) apparaissent quand LEN > 16.
+
+ÉCRAN SEQ - batterie
+--------------------
+Croix               déplacer (haut/bas = son, gauche/droite = pas)
+A                   poser / enlever un coup
+A tenu + gauche/droite  peindre des coups
+Y                   niveau : normal -> fort -> ghost -> doux
+B tenu + haut/bas   niveau ; B tenu + gauche/droite : ratchet (x1 à x4)
+L2 / R2             page précédente / suivante
+X                   menu du pas
+
+ÉCRAN SEQ - AMB-1 (le jardin)
+-----------------------------
+AMB-1 joue tout seul quand la lecture tourne : des pads qui respirent, des
+cloches sur 4 boucles de longueurs inégales (13, 17, 23, 29 temps), une basse
+qui glisse, une pulsation euclidienne, un écho, une boucle de bande et une
+grande reverb. On ne le joue pas, on le cultive.
+L'écran montre, comme sur le FM-1 : la pièce et la tonalité en haut, les
+4 couches à gauche (pad, cloches, basse, pulsation : leur niveau, et ce
+qu'elles jouent), le jardin au centre (les 4 boucles de cloches en anneaux
+autour de l'accord), les 3 boucles de pulsation à droite, et en bas une page
+de 4 potards.
+L2 / R2             page : GARDEN, PAD, BELLS, BASS, PULSE, SPACE, SETUP
+                    (pièce, tonique, mode, accordage), NOTES (la gamme)
+Gauche / droite     choisir le potard
+Haut / bas          le tourner (A tenu : x10)
+Page NOTES          gauche/droite une note, A l'ajoute / la retire,
+                    haut/bas la tonique
+Y                   accord suivant
+X                   geler (FREEZE) / dégeler
+B (x2)              tout faire repousser (nouvelles boucles)
+L'écran SOUND d'AMB-1 donne aussi tous ses réglages en liste.
+
+ÉCRAN FX (effets punch-in)
+--------------------------
+Tiens un bouton : tout le mix passe dans l'effet ; relâche : le son revient.
+Les boucles et stutters suivent le tempo. 8 boutons (la croix, puis Y X A B)
+et 4 banques :
+  rien tenu    LOOP 4, LOOP 8, LOOP 16, LOOP 32, STUTTER, REVERSE, STOP, HALF
+  L2 tenu      LOW, HIGH, PHONE, CRUSH, ALIAS, GATE, ECHO, WOBBLE
+  R2 tenu      KILL LOW, KILL MID, KILL HIGH, REWIND, OCT UP, FLANGER,
+               AUTO-PAN, FREEZE
+  L2+R2 tenus  LOOP 8T, MONO, FADE OUT
+L'écran montre où est chaque effet et lequel joue.
+
+MENU DU PAS (X)
+---------------
+Réglages du pas : VELOCITY / LEVEL, RATCHET, NUDGE (micro-décalage),
+CHANCE (de 5 % en 5 %), PLAY ON PASS (1:2, 2:2, 1:4... = joue au tour 1
+sur 2, etc.), FILL CONDITION (toujours, seulement en FILL, jamais en FILL).
+Outils : EUCLID HITS / TURN (batterie : répartit N coups sur la piste et
+les fait tourner) ou TRANSPOSE PAGE (synthé), puis les actions COPY / PASTE
+STEP, PAGE, TRACK, CLEAR PAGE (deux fois), SHIFT TRACK.
+Enfin les P-LOCKS : n'importe quel paramètre du son peut prendre une autre
+valeur sur ce pas.
+Haut/bas choisir, gauche/droite modifier, A lance une action,
+L2/R2 sautent de section, Y efface le lock, B ou X ferme.
+Un point rouge au-dessus du pas = lock. Tout s'annule avec SELECT + L2.
+
+ÉCRAN LIVE
+----------
+Les 7 boutons GAUCHE HAUT DROITE BAS Y X A jouent les 7 degrés de la gamme
+de la piste (plusieurs à la fois : un accord). Sur une batterie : kick,
+snare, clap, hat, open hat, rim, tom. L2/R2 : octave.
+B : REC on/off. En lecture, les notes s'enregistrent avec la durée où tu
+les tiens. À l'arrêt, chaque note (ou accord) remplit un pas puis avance.
+
+ÉCRAN SOUND
+-----------
+Synthé : ENGINE et PRESET en haut (gauche/droite pour changer), puis tous les
+paramètres. Batterie : KIT, niveau, envois reverb/delay, LEN/DIV/SWING.
+Moteurs TONITOR : KIND (le type de son), SEED (une variante : chaque valeur
+donne un son différent), PATH (OPEN, AMBIENT, EXPER), puis 4 macros dont le
+nom dépend du KIND. Changer KIND/SEED/PATH recalcule le son (une fraction
+de seconde) et coupe les notes qui sonnent sur cette piste.
+Haut/bas choisir, gauche/droite modifier, B tenu + gauche/droite : x8,
+L2/R2 sauter de section, X tenu : écouter une note.
+
+ÉCRAN MIX
+---------
+Une ligne par piste : niveau, pan, filtre, reverb, delay, mute, solo.
+Croix pour choisir, A tenu + haut/bas pour changer (A + gauche/droite : x8),
+A sur MUTE/SOLO pour basculer. R2 : réglages globaux (tempo, swing, delay,
+reverb, chorus, filtre master, DUST, DUCK, volume).
+
+ÉCRAN PATTERN
+-------------
+8 patterns (A à H) pour toutes les pistes. Les sons sont communs, les pas
+sont propres à chaque pattern. A : jouer le pattern (en lecture : il part à
+la mesure suivante). Y copier, X coller (2 fois). CHAIN : une suite de 16
+cases ; A tenu + croix pour choisir, Y pour activer l'enchaînement.
+AMB-1 continue de jouer quand on change de pattern.
+
+SAMPLES (tes propres sons)
+--------------------------
+1. Mets tes fichiers .wav dans ports/segment/samples/ sur la carte SD.
+   Formats lus : 8, 16, 24 ou 32 bits, ou float ; mono ou stéréo (mixé en
+   mono) ; n'importe quelle fréquence jusqu'à 176 kHz.
+   - Un fichier .wav = un instrument, joué à sa hauteur d'origine sur le do
+     central (C4) et transposé sur tout le clavier.
+   - Un sous-dossier de .wav (16 au plus) = un kit : un son par touche à
+     partir de C2, dans l'ordre alphabétique (numérote-les : 01_kick.wav,
+     02_snare.wav...).
+2. Écran FILE > SAMPLE USR1 (à USR4) > A : choisis un fichier ou un
+   dossier. X vide l'emplacement.
+3. Sur une piste synthé, écran SOUND : ENGINE = SAMPLE, puis SET = USR1
+   (à USR4). Les moteurs SLICE (découpe une boucle) et GRAIN (granulaire)
+   lisent aussi USR1 à USR4.
+CHOP (découper un break pour du hip-hop, de la jungle, de la DnB) :
+1. Charge ton break (un seul .wav, une ou plusieurs mesures) dans USR1, USR2
+   ou USR3.
+2. Sur une piste synthé, écran SOUND : ENGINE = SLICE, SRC = USR1.
+3. DIV : 4, 8, 16 ou 32 parts égales (pour un break calé sur la mesure), ou
+   AUTO (une tranche par frappe détectée). La forme d'onde et les coupes
+   s'affichent en haut de la page ; les tranches qui jouent s'allument.
+4. Chaque tranche est une touche, à partir de C4 : la tranche 1 sur C4, la 2
+   sur C#4... Dans le piano roll, place-les dans l'ordre que tu veux pour
+   refaire le rythme. START décale la première tranche, PTCH change la
+   vitesse (et la hauteur), MODE : ONE (la tranche entière), GATE (tant que
+   la note dure), LOOP ; REV à l'envers ; DCAY raccourcit chaque tranche.
+5. Coupes à la main : sur la page SOUND, Y passe en CHOP EDIT.
+   Gauche/droite    choisir une coupe
+   A                écouter la tranche
+   A tenu + g/d     déplacer la coupe (B tenu en plus : x10)
+   X                couper la tranche en deux
+   B                supprimer la coupe (la tranche rejoint la précédente)
+   L2 (x2)          revenir aux coupes détectées
+   Y ou haut/bas    terminer
+   Les coupes à la main se jouent en DIV AUTO (mis tout seul). Elles sont
+   gardées dans le projet.
+6. Sur une piste batterie : KIT = CHOP U1 (U2, U3). Chaque voie joue une
+   tranche du sample de USR1 (voie 1 = tranche 1...), avec ses coupes
+   détectées ou à la main. La vue CHOP et CHOP EDIT sont aussi sur la page
+   SOUND de la piste batterie. Le TUNE de chaque voie change sa vitesse.
+KITS DE BATTERIE avec tes sons : charge un dossier de .wav dans USR1 (voir
+plus haut), puis sur une piste batterie KIT = USR1 : la voie 1 joue le 1er
+son du dossier (01_kick.wav), la voie 2 le 2e, etc.
+Chaque emplacement contient environ 3 minutes de son. Les sons sont mis au
+même volume au chargement. Le projet retient quels fichiers sont chargés
+et les recharge à l'ouverture (garde-les dans samples/ avec le même nom).
+
+ÉCRAN FILE
+----------
+8 emplacements de projet : A sauvegarder, X charger (confirmation par un
+second appui). NEW PROJECT, SAMPLE USR1 à USR4 (voir SAMPLES), BUTTON
+SETUP, INPUT TEST, QUIT. Le projet en cours est
+sauvegardé tout seul et rechargé au démarrage.
+
+SI LES BOUTONS NE RÉPONDENT PAS OU SONT INVERSÉS
+------------------------------------------------
+- Le plus simple : écran FILE > BUTTON SETUP > A, puis appuie sur le
+  bouton de DROITE, du BAS, du HAUT et de GAUCHE comme demandé. C'est
+  enregistré dans segment.cfg (START annule).
+- Ou à la main : layout_xbox = 1 dans segment.cfg inverse A/B et X/Y.
+- Un bouton ne répond pas : appuie dessus, un message affiche son numéro.
+  Reporte-le dans segment.cfg (raw_a = ...). FILE > INPUT TEST montre tout.
+Si PortMaster est installé, SEGMENT utilise sa configuration manette.
+
+LICENCES
+--------
+SEGMENT, SLOOP, TONITOR, JIANT, GR!MM, HORTATOR : GPL-3.0 (LICENSE).
+AMB-1 : MPL-2.0 (third_party/amb1 dans les sources). Le choeur de GR!MM
+utilise des données tirées de VocalSet (CC BY 4.0, Wilkins et al. 2018).
+Licences et crédits de chaque projet : third_party/*/ dans les sources.
+Code source complet : segment-src.tar.gz.
+SLOOP commit bac9c05, AMB-1 commit 9157f76. Polices : DejaVu Sans Mono (redessinée en pixels), Silkscreen (SIL OFL 1.1).

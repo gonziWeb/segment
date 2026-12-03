@@ -1,0 +1,10 @@
+# compilation
+build/
+dist/
+*.o
+# paquets et médias des versions (à mettre dans les Releases GitHub)
+/*.zip
+/*.mp3
+/*.png
+# copie d'origine des sources de SLOOP (avant les patchs)
+third_party/sloop/src.orig/
