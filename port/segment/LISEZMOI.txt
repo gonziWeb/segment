@@ -1,4 +1,4 @@
-SEGMENT 0.9.0 - groovebox à la manette pour R36S (ArkOS)
+SEGMENT 0.10.0 - groovebox à la manette pour R36S (ArkOS)
 ======================================================
 (anciennement SLOOPBOX)
 
@@ -24,6 +24,11 @@ est propre à SEGMENT) :
 - Banques DX7 pour le moteur FM6 : les 128 sons d'usine du FM-1
   (KingParamount/fm1-factory-presets) et 26 banques à thème
   (mene311/fm1-banks, MIT), soit 960 voix.
+
+NOUVEAU DANS LA 0.10.0
+----------------------
+BEAT & BARDS : le jeu de rôle pour beatmakers de Gonzi Audio (Beat & Dungeon)
+dans SEGMENT. FILE > PLAY BEAT & BARDS. Voir la section BEAT & BARDS.
 
 NOUVEAU DANS LA 0.9.0
 ---------------------
@@ -311,6 +316,53 @@ SEGMENT le trouve tout seul, même branché en cours de route : un message
 - Les 8 potards (CC 1 à 8, ou 70 à 77) règlent les 8 réglages ENG de la piste
   (page SOUND) ; sur AMB-1, les 4 premiers tournent les potards de sa page.
 
+BEAT & BARDS (le jeu)
+---------------------
+Un projet est un donjon, chaque salle crée une piste, et un D20 donne la
+règle à suivre pour la composer. SEGMENT prend le look du jeu (nuit, 1-bit,
+polices VT323 et Jacquard, illustrations du jeu) le temps de la partie.
+Les textes du jeu sont en anglais.
+
+Lancer : FILE > PLAY BEAT & BARDS. Le projet ouvert est sauvegardé d'abord
+(bards_before.sbx dans projects/), tu le retrouves en quittant.
+
+Préparation : ROOMS (4 ou 6), DIFFICULTY, ENCOUNTERS (créatures), TEMPO
+(imposé par le dé ou libre), SOUNDS (AUTO : le donjon choisit le moteur et le
+son de chaque piste selon son rôle ; YOURS : à toi), CODE (même code = mêmes
+dés : deux joueurs peuvent jouer le même donjon). DESCEND pour entrer : le
+projet repart à zéro, sans piste.
+
+À chaque porte :
+  gauche/droite   le rôle de la piste (Drums, Percussion, Bass, Chords,
+                  Ambience, Melody, Vocals, Sample)
+  A               lancer le D20
+  X               acheter un bouclier (1 or : il prend la prochaine malédiction)
+  Y               sortir du donjon (après au moins une salle)
+Le résultat : A accepte et ouvre la salle, X relance (coûte de l'or).
+Sur un 20 naturel (coup critique) : gauche/droite choisit n'importe quelle
+règle libre de la table, A la prend.
+Dans la salle : A va composer la piste (écran SEQ). Reviens sur DUNGEON
+(SELECT + gauche/droite) et A ouvre la porte suivante. Y (x2) sort.
+
+Ce que fait le donjon, pour de vrai :
+- une salle maudite frappe une piste déjà faite : moitié effacée, une note
+  sur deux, jouée à l'envers, vélocités aplaties, désaccordée, transposée,
+  en retard, dernier temps de chaque mesure effacé, effets retirés ;
+- une porte scellée ajoute une salle avant de pouvoir sortir ;
+- une créature met un effet sur la nouvelle piste (Nymphe : delay,
+  Spectre : reverb, Feu follet : pan, Brouillard : filtre, Dragon : drive,
+  Sirènes : chorus) ; apprivoisée, tu règles la dose toi-même ;
+- rarement, une bénédiction (gauche/droite : quelle ancienne piste tu
+  retravailles librement ; sa malédiction est levée).
+Les règles du dé (« une seule prise »...) sont sur l'honneur.
+
+Pendant la partie, les pages sont DUNGEON, SEQ, LIVE, FX, SOUND, MIX ; la
+règle de la salle s'affiche en rouge en haut à droite.
+Quitter : B sur la page DUNGEON, ou SELECT + START n'importe où, ouvre le
+menu : RESUME, A NEW DUNGEON, LEAVE: KEEP THIS BEAT (tu repars en mode
+normal avec les pistes du donjon), LEAVE: BACK TO MY PROJECT (le projet
+d'avant la partie revient).
+
 SORTIE MIDI (piloter un synthé externe)
 ---------------------------------------
 Branche le synthé (ou une interface MIDI USB) sur le port OTG, comme un
@@ -398,7 +450,9 @@ Si PortMaster est installé, SEGMENT utilise sa configuration manette.
 LICENCES
 --------
 SEGMENT, SLOOP, TONITOR, JIANT, GR!MM, HORTATOR, MELODEE, X0X, FM-106 :
-GPL-3.0 (LICENSE). Programmes d'usine du Prophet-5 : données de Sequential ;
+GPL-3.0 (LICENSE). BEAT & BARDS : règles et textes de Beat & Dungeon pour
+FM-1 (Gonzi Audio, GPL-3.0), illustrations du jeu (Gonzi Audio, MIT),
+polices VT323 et Jacquard 24 (SIL OFL 1.1). Programmes d'usine du Prophet-5 : données de Sequential ;
 sons du CZ-1 : données de Casio (fournies avec Melodee). Banques DX7 :
 mene311/fm1-banks (MIT), KingParamount/fm1-factory-presets (capture CC0).
 AMB-1 : MPL-2.0 (third_party/amb1 dans les sources). Le choeur de GR!MM

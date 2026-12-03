@@ -46,7 +46,7 @@
 
 #define SW 640
 #define SH 480
-#define APP_VERSION "0.9.0"
+#define APP_VERSION "0.10.0"
 
 /* ------------------------------------------------------------------ colours --- */
 typedef struct { uint8_t r, g, b; } rgb_t;
@@ -62,12 +62,12 @@ static const rgb_t PAL[8] = {{255, 140, 60}, {70, 200, 255}, {210, 110, 255}, {1
 /* MONOLITH's LCD, in colour (Game & Watch): a sage LCD lighter in the middle, dark green ink casting a shadow on the
  * reflector (SB_LCD), the tracks as coloured overlays, a dark header with a black display strip */
 #define SB_LCD 1
-static const rgb_t C_BG = {176, 186, 158}, C_PANEL = {167, 178, 148}, C_GRID = {169, 179, 150}, C_GRID2 = {148, 159, 130},
+static rgb_t C_BG = {176, 186, 158}, C_PANEL = {167, 178, 148}, C_GRID = {169, 179, 150}, C_GRID2 = {148, 159, 130},
                    C_TXT = {26, 34, 24}, C_DIM = {80, 92, 70}, C_CUR = {14, 20, 12}, C_PLAY = {222, 64, 50},
                    C_RED = {204, 48, 40}, C_GREEN = {40, 112, 52}, C_BLACKKEY = {166, 176, 147}, C_SHADOW = {150, 161, 132},
                    C_HDR = {77, 78, 83}, C_HDRBTN = {44, 44, 48}, C_HDRTXT = {224, 224, 216}, C_STRIP = {10, 10, 12},
                    C_TITLE = {250, 190, 60}, C_BEZEL = {117, 31, 40}, C_GHOST = {166, 177, 148}, C_HGHOST = {38, 36, 30};
-static const rgb_t PAL[8] = {{206, 70, 34}, {34, 92, 178}, {190, 112, 8}, {36, 116, 54},
+static rgb_t PAL[8] = {{206, 70, 34}, {34, 92, 178}, {190, 112, 8}, {36, 116, 54},
                              {180, 52, 142}, {16, 118, 138}, {128, 90, 16}, {104, 64, 166}};
 #endif
 
@@ -2597,8 +2597,10 @@ static void project_new(void)
 #define FR_USR (NPROJ + 1)
 #define FR_BTN (NPROJ + 5)
 #define FR_INPUT (NPROJ + 6)
-#define FR_QUIT (NPROJ + 7)
-#define FR_N (NPROJ + 8)
+#define FR_GAME (NPROJ + 7)                  /* PLAY BEAT & BARDS (src/bards.c) */
+static void bd_start(void);
+#define FR_QUIT (NPROJ + 8)
+#define FR_N (NPROJ + 9)
 static char bnames[128][SMPL_NAME];
 static const int BS_BTN[4] = {B_A, B_B, B_X, B_Y};
 static const char *const BS_WHERE[4] = {"RIGHT", "BOTTOM", "TOP", "LEFT"};
@@ -2673,6 +2675,8 @@ static void file_input(int b, int ev)
         }
     } else if (ui.file_row == FR_BTN && b == B_A && ev == EV_PRESS) {
         ui.bsetup = 1;
+    } else if (ui.file_row == FR_GAME && b == B_A && ev == EV_PRESS) {
+        bd_start();
     } else if (ui.file_row == FR_QUIT && b == B_A && ev == EV_PRESS) {
         if (confirm(500, "QUIT")) ui.quit = 1;
     }
@@ -2733,8 +2737,10 @@ static void draw_fx(void)
                  "loops and stutters follow the tempo   L1/R1 track   SELECT+L/R screen");
 }
 
+#include "bards.c"                        /* BEAT & BARDS: the game (FILE > PLAY BEAT & BARDS) */
 static void handle(int b, int ev)
 {
+    if (bd_handle(b, ev)) return;              /* (the game: its page and its keys first) */
     /* step menu (modal) */
     if (ui.menu) {
         if (ev == EV_RELEASE) return;
@@ -3428,9 +3434,9 @@ static void draw_file(void)
 {
     text_at(12, 56, "PROJECTS", C_PLAY, 0);
     for (int i = 0; i < FR_N; i++) {
-        int y = 78 + i * 22;
+        int y = 78 + i * 21;
         if (i == FR_USR) text_at(12, y - 2, "", C_DIM, 0);
-        if (ui.file_row == i) fill(8, y - 3, 404, 21, C_GRID2);
+        if (ui.file_row == i) fill(8, y - 3, 404, 20, C_GRID2);
         char s[160];
         if (i < NPROJ) {
             sprintf(s, "PROJECT %d", i + 1);
@@ -3447,6 +3453,7 @@ static void draw_file(void)
             if (ui.file_row == i) text_r(406, y, slot_name[k][0] ? "A pick  X empty" : "A pick", C_DIM, 0);
         } else if (i == FR_BTN) text_at(16, y, "BUTTON SETUP (A, B, X, Y)", C_TXT, 0);
         else if (i == FR_INPUT) text_at(16, y, "INPUT TEST (press anything)", C_DIM, 0);
+        else if (i == FR_GAME) { text_at(16, y, "PLAY BEAT & BARDS", C_PLAY, 0); text_at(176, y, "a dungeon game: rooms make tracks", C_DIM, 0); }
         else text_at(16, y, "QUIT  (or SELECT + START)", C_TXT, 0);
     }
     fill(420, 56, 214, 380, C_PANEL);
@@ -3685,6 +3692,12 @@ static void draw(void)
     }
     col(C_BG);
     SDL_RenderClear(ren);
+    if (bd_active()) {                          /* BEAT & BARDS: the game's night look */
+        bd_header();
+        if (ui.scr == SCR_DUNGEON) { bd_page(); goto bd_drawn; }
+        draw_tracks();
+        goto bd_screens;
+    }
 #ifdef SB_LCD
     {   /* the LCD: lighter in the middle, as lit from behind */
         static SDL_Texture *bgt;
@@ -3706,6 +3719,7 @@ static void draw(void)
 #endif
     draw_header();
     draw_tracks();
+bd_screens:
     switch (ui.scr) {
     case SCR_SEQ:
         if (CP() == PH_AMB) draw_amb();
@@ -3725,6 +3739,7 @@ static void draw(void)
     case SCR_PAT: draw_pattern(); break;
     case SCR_FILE: draw_file(); break;
     }
+bd_drawn:
     if (held(B_SEL) && !ui.sel_used && now_ms - ui.sel_t > 450) draw_help();
     if (sys_vol >= 0 && sys_vol_t && now_ms - sys_vol_t < 1300) {   /* the volume buttons: a meter for a moment */
         const int w = 300, h = 54, x = SW / 2 - w / 2, y = 196;
@@ -3798,6 +3813,7 @@ static void run_keys(const char *script)
     for (char *tok = strtok_r(buf, " ", &save); tok; tok = strtok_r(0, " ", &save)) {
         int seq[8], n = 0;
         char *s2 = 0;
+        if (!strcmp(tok, "wait")) { SDL_Delay(1900); continue; }   /* (test: let an animation end) */
         for (char *b = strtok_r(tok, "+", &s2); b && n < 8; b = strtok_r(0, "+", &s2))
             for (int i = 0; i < B_N; i++) if (!strcmp(b, BTN_NAME[i])) seq[n++] = i;
         for (int i = 0; i < n; i++) btn_set(seq[i], 1, 1);
