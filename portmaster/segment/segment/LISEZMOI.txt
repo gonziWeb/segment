@@ -1,4 +1,4 @@
-SEGMENT 0.10.0 - groovebox à la manette pour R36S (ArkOS)
+SEGMENT 0.10.1 - groovebox à la manette pour R36S (ArkOS)
 ======================================================
 (anciennement SLOOPBOX)
 
@@ -25,10 +25,11 @@ est propre à SEGMENT) :
   (KingParamount/fm1-factory-presets) et 26 banques à thème
   (mene311/fm1-banks, MIT), soit 960 voix.
 
-NOUVEAU DANS LA 0.10.0
+NOUVEAU DANS LA 0.10.1
 ----------------------
-BEAT & BARDS : le jeu de rôle pour beatmakers de Gonzi Audio (Beat & Dungeon)
-dans SEGMENT. FILE > PLAY BEAT & BARDS. Voir la section BEAT & BARDS.
+BEAT & BARDS, le vrai : la version FM-1 de Beat & Bards (Gonzi Audio) remplace
+la 0.10.0, qui avait pris l'ancien Beat & Dungeon. FILE > PLAY BEAT & BARDS.
+Voir la section BEAT & BARDS.
 
 NOUVEAU DANS LA 0.9.0
 ---------------------
@@ -318,50 +319,62 @@ SEGMENT le trouve tout seul, même branché en cours de route : un message
 
 BEAT & BARDS (le jeu)
 ---------------------
-Un projet est un donjon, chaque salle crée une piste, et un D20 donne la
-règle à suivre pour la composer. SEGMENT prend le look du jeu (nuit, 1-bit,
-polices VT323 et Jacquard, illustrations du jeu) le temps de la partie.
-Les textes du jeu sont en anglais.
+Quatre bardes, quatre pistes : le nain à la batterie, la guerrière à la basse,
+l'archère à la mélodie, le mage aux nappes. Les dés décident ; tu composes, ou
+le jeu écrit tout lui-même. C'est la version FM-1 de Beat & Bards (Gonzi Audio) :
+mêmes règles, mêmes textes (en anglais), les gravures du site en grand, le D20
+en 3D. SEGMENT prend le look nuit 1-bit du jeu le temps de la partie.
 
 Lancer : FILE > PLAY BEAT & BARDS. Le projet ouvert est sauvegardé d'abord
 (bards_before.sbx dans projects/), tu le retrouves en quittant.
 
-Préparation : ROOMS (4 ou 6), DIFFICULTY, ENCOUNTERS (créatures), TEMPO
-(imposé par le dé ou libre), SOUNDS (AUTO : le donjon choisit le moteur et le
-son de chaque piste selon son rôle ; YOURS : à toi), CODE (même code = mêmes
-dés : deux joueurs peuvent jouer le même donjon). DESCEND pour entrer : le
-projet repart à zéro, sans piste.
+Préparation (haut/bas choisit, gauche/droite change) :
+  Length    2 à 5 biomes
+  Guidance  Apprentice (tonalités faciles, parchemins offerts), Journeyman,
+            Master
+  Roles     (pas pour les apprentis) chaque biome a un rôle : break, montée,
+            apogée, retour au thème
+  Play      I compose : la page dit quoi faire, tu composes (tempo et tonalité
+            sont réglés) ; the game does all : le jeu écrit tout lui-même
+  Let fate decide (A deux fois) : un projet vide, les 4 pistes des bardes.
 
-À chaque porte :
-  gauche/droite   le rôle de la piste (Drums, Percussion, Bass, Chords,
-                  Ambience, Melody, Vocals, Sample)
-  A               lancer le D20
-  X               acheter un bouclier (1 or : il prend la prochaine malédiction)
-  Y               sortir du donjon (après au moins une salle)
-Le résultat : A accepte et ouvre la salle, X relance (coûte de l'or).
-Sur un 20 naturel (coup critique) : gauche/droite choisit n'importe quelle
-règle libre de la table, A la prend.
-Dans la salle : A va composer la piste (écran SEQ). Reviens sur DUNGEON
-(SELECT + gauche/droite) et A ouvre la porte suivante. Y (x2) sort.
+Le voyage :
+- Le destin : tempo, tonalité, les 4 accords, un D6 de force et un trait
+  par barde.
+- Le village (le pattern A, 2 mesures) : pour chaque barde, un parchemin, la
+  recette ou libre. En mode « game », le parchemin est écrit sur sa piste.
+- Deux routes, puis un biome = une nouvelle section (patterns B, C...) : une
+  ambiance (effets ou notes), un D4 pour le nombre d'accords, et une petite
+  carte à parcourir à la croix : ! rencontre, $ marchand, + coffre,
+  ? événement, ^ sortie.
+- Une rencontre : choisis le barde qui mène (sa piste), une aide (+2), une
+  carte (+2), puis lance le D20 (12 pour réussir, 20 coup critique). Réussi :
+  2 or ou une carte, puis tu choisis le changement et sa dose ; raté : le
+  destin le choisit (ou sacrifie des cartes pour sauver le jet).
+- Les cartes du sac (L2/R2 pour les choisir pendant la marche) : sorts et
+  techniques sur une piste, cartes d'harmonie sur la section, armes (une
+  seconde piste pour le barde : S4, S5), objets.
+- La taverne : la chanson. En mode « game », elle est sur la chaîne :
+  chaque section 4 fois (village, biomes, puis le refrain choisi) ; START
+  la joue depuis le village. La piste coupée dans un break s'y tait.
 
-Ce que fait le donjon, pour de vrai :
-- une salle maudite frappe une piste déjà faite : moitié effacée, une note
-  sur deux, jouée à l'envers, vélocités aplaties, désaccordée, transposée,
-  en retard, dernier temps de chaque mesure effacé, effets retirés ;
-- une porte scellée ajoute une salle avant de pouvoir sortir ;
-- une créature met un effet sur la nouvelle piste (Nymphe : delay,
-  Spectre : reverb, Feu follet : pan, Brouillard : filtre, Dragon : drive,
-  Sirènes : chorus) ; apprivoisée, tu règles la dose toi-même ;
-- rarement, une bénédiction (gauche/droite : quelle ancienne piste tu
-  retravailles librement ; sa malédiction est levée).
-Les règles du dé (« une seule prise »...) sont sur l'honneur.
+Touches sur la page BARDS :
+  haut/bas        choisir dans la liste       A   faire
+  la croix        marcher sur la carte (L2/R2 choisit alors dans la liste)
+  B               menu (sur une carte à poser : annuler)
+  SELECT + gauche/droite   les pages BARDS, SEQ, LIVE, FX, SOUND, MIX
+  START           lecture / arrêt (une fois les pistes ouvertes)
+Pendant la partie, ce que la page demande de composer s'affiche en rouge en
+haut à droite des pages de musique.
 
-Pendant la partie, les pages sont DUNGEON, SEQ, LIVE, FX, SOUND, MIX ; la
-règle de la salle s'affiche en rouge en haut à droite.
-Quitter : B sur la page DUNGEON, ou SELECT + START n'importe où, ouvre le
-menu : RESUME, A NEW DUNGEON, LEAVE: KEEP THIS BEAT (tu repars en mode
-normal avec les pistes du donjon), LEAVE: BACK TO MY PROJECT (le projet
-d'avant la partie revient).
+Quitter : B sur la page BARDS, ou SELECT + START n'importe où, ouvre le menu :
+RESUME, A NEW JOURNEY, LEAVE: KEEP THIS SONG (tu repars en mode normal avec
+les pistes, les sections et la chaîne du voyage), LEAVE: BACK TO MY PROJECT
+(le projet d'avant la partie revient).
+
+Différences avec le FM-1 : le filtre de piste de SEGMENT remplace le filtre
+en insert (pas de résonance), le panoramique est fixe (pas d'autopan), pas de
+ducking ; la chanson tourne en boucle sur la chaîne (pas de lecture unique).
 
 SORTIE MIDI (piloter un synthé externe)
 ---------------------------------------
@@ -450,8 +463,8 @@ Si PortMaster est installé, SEGMENT utilise sa configuration manette.
 LICENCES
 --------
 SEGMENT, SLOOP, TONITOR, JIANT, GR!MM, HORTATOR, MELODEE, X0X, FM-106 :
-GPL-3.0 (LICENSE). BEAT & BARDS : règles et textes de Beat & Dungeon pour
-FM-1 (Gonzi Audio, GPL-3.0), illustrations du jeu (Gonzi Audio, MIT),
+GPL-3.0 (LICENSE). BEAT & BARDS : règles, textes et écriture musicale de
+Beat & Bards pour FM-1 (Gonzi Audio, GPL-3.0), gravures du jeu (Gonzi Audio),
 polices VT323 et Jacquard 24 (SIL OFL 1.1). Programmes d'usine du Prophet-5 : données de Sequential ;
 sons du CZ-1 : données de Casio (fournies avec Melodee). Banques DX7 :
 mene311/fm1-banks (MIT), KingParamount/fm1-factory-presets (capture CC0).

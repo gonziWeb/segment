@@ -3,8 +3,9 @@
  - BD_FS: VT323 (SIL OFL 1.1) in SEGMENT's small cell (8x16), hard pixels: the music pages in the game's look
  - BD_FB: VT323 in 12x24 cells: the dungeon's text
  - BD_J40 / BD_J24: Jacquard 24 (SIL OFL 1.1, the game's "BD Jacquard") as proportional 1-bit glyphs: its titles
- - pictures: the game's 1-bit art (gonziWeb/beat-and-dungeon web/img/1b, MIT): 2 bits a pixel, 0 ink 1 paper 2 red
-usage: gen_bards.py WEB_DIR OUT.h  (WEB_DIR: beat-and-dungeon/web, fonts converted to /tmp/*.ttf)"""
+ - pictures: Beat & Bards' engravings (gonziWeb/beat-and-dungeon-fm1 assets/bards, the site's web/img/voyage):
+   dithered into its three inks, 2 bits a pixel, 0 ink 1 paper 2 red
+usage: gen_bards.py ART_DIR OUT.h  (ART_DIR: beat-and-dungeon-fm1/assets/bards, fonts converted to /tmp/*.ttf)"""
 import sys
 from PIL import Image, ImageDraw, ImageFont
 sys.path.insert(0, __file__.rsplit('/', 1)[0])
@@ -37,19 +38,17 @@ def prop_font(path, px, name, thr=110):
     out.append('};')
     return '\n'.join(out)
 
-def pic(path, name, scale=1.0):
-    im = Image.open(path).convert('RGB')
-    if scale != 1.0:
-        im = im.resize((round(im.width * scale), round(im.height * scale)), Image.NEAREST)
-    w, h = im.size
-    px = im.load()
-    def idx(c):
-        d = [sum((a - b) ** 2 for a, b in zip(c, k)) for k in (INK, PAPER, RED)]
-        return d.index(min(d))
-    vals = [idx(px[x, y]) for y in range(h) for x in range(w)]
+def pic(path, name, size):
+    """an engraving at size x size, dithered back into the game's three inks"""
+    pal = Image.new('P', (1, 1))
+    pal.putpalette(list(INK) + list(PAPER) + list(RED) + [0] * (253 * 3))
+    im = Image.open(path).convert('RGB').resize((size, size), Image.LANCZOS)
+    q = im.quantize(palette=pal, dither=Image.Dither.FLOYDSTEINBERG)
+    vals = list(q.getdata())
+    w = h = size
     b = bytearray((len(vals) + 3) // 4)
     for i, v in enumerate(vals):
-        b[i >> 2] |= v << ((i & 3) * 2)
+        b[i >> 2] |= (v if v < 3 else 0) << ((i & 3) * 2)
     out = [f'static const uint8_t {name}[{len(b)}] = {{']
     for i in range(0, len(b), 48):
         out.append(','.join(map(str, b[i:i + 48])) + ',')
@@ -64,22 +63,27 @@ def main():
          bake_pixel('/tmp/vt323-latin-400-normal.ttf', 24, 12, 24, 'BD_FB'),
          prop_font('/tmp/bd-jacquard.ttf', 44, 'BD_J40'),
          prop_font('/tmp/bd-jacquard.ttf', 26, 'BD_J24')]
-    pics = [('cover', 'img/1b/cover.png', 1.0)]
-    doors = ['couloir', 'crypte', 'grotte', 'herse', 'ronde', 'escalier', 'effondree', 'chevalier']
-    pics += [('door_' + d, f'img/1b/door-{d}.png', 0.8) for d in doors]
-    pics += [(f'crea{i}', f'img/1b/creature{i}.png', 1.0) for i in range(6)]
-    pics += [('entree', 'img/1b/scene-entree.png', 0.62), ('sortie', 'img/1b/scene-sortie.png', 0.6),
-             ('altar', 'img/1b/altar.png', 0.8), ('fountain', 'img/1b/fountain.png', 0.8)]
+    A = web  # (here: beat-and-dungeon-fm1/assets/bards, the bards branch)
+    pics = [('village', 'lieux/village', 216), ('tavern', 'lieux/taverne', 216), ('chest', 'evenements/coffre', 216),
+            ('merchant', 'evenements/marchand', 216)]
+    pics += [('biome%d' % i, 'lieux/' + b, 216) for i, b in enumerate(['plaine', 'marais', 'montagne'])]
+    pics += [('event%d' % i, 'evenements/' + e, 216) for i, e in
+             enumerate(['pont-branlant', 'feu-de-camp', 'source-etrange', 'statue-moussue', 'voyageur-perdu'])]
+    encs = [['plaine-colporteur', 'plaine-troupeau', 'plaine-bandits', 'plaine-tumulus'],
+            ['marais-boue', 'marais-crapauds', 'marais-braconniers', 'marais-passeur'],
+            ['montagne-montagnards', 'montagne-eboulement', 'montagne-ermite', 'montagne-grotte']]
+    pics += [('enc%d_%d' % (b, k), 'rencontres/' + e, 216) for b in range(3) for k, e in enumerate(encs[b])]
+    pics += [('port%d' % i, 'bardes/' + n, 120) for i, n in
+             enumerate(['batterie-nain', 'basse-guerriere', 'melodie-archere', 'ambiance-mage'])]
     table = []
-    for nm, p, sc in pics:
-        src, w, h = pic(f'{web}/{p}', 'BDP_' + nm.upper(), sc)
+    for nm, p, sz in pics:
+        src, w, h = pic(f'{A}/{p}.png', 'BDP_' + nm.upper(), sz)
         o.append(src)
         table.append((nm, w, h))
     o.append('typedef struct { const uint8_t *d; uint16_t w, h; } bd_pic_t;')
     o.append('enum { ' + ', '.join('BDI_' + nm.upper() for nm, _, _ in table) + ', BDI_N };')
     o.append('static const bd_pic_t BD_PICS[BDI_N] = {' +
              ', '.join(f'{{BDP_{nm.upper()}, {w}, {h}}}' for nm, w, h in table) + '};')
-    o.append(f'#define BD_NDOORS {len(doors)}')
     open(dst, 'w').write('\n'.join(o) + '\n')
 
 if __name__ == '__main__':

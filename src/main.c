@@ -46,7 +46,7 @@
 
 #define SW 640
 #define SH 480
-#define APP_VERSION "0.10.0"
+#define APP_VERSION "0.10.1"
 
 /* ------------------------------------------------------------------ colours --- */
 typedef struct { uint8_t r, g, b; } rgb_t;
@@ -3453,7 +3453,7 @@ static void draw_file(void)
             if (ui.file_row == i) text_r(406, y, slot_name[k][0] ? "A pick  X empty" : "A pick", C_DIM, 0);
         } else if (i == FR_BTN) text_at(16, y, "BUTTON SETUP (A, B, X, Y)", C_TXT, 0);
         else if (i == FR_INPUT) text_at(16, y, "INPUT TEST (press anything)", C_DIM, 0);
-        else if (i == FR_GAME) { text_at(16, y, "PLAY BEAT & BARDS", C_PLAY, 0); text_at(176, y, "a dungeon game: rooms make tracks", C_DIM, 0); }
+        else if (i == FR_GAME) { text_at(16, y, "PLAY BEAT & BARDS", C_PLAY, 0); text_at(176, y, "four bards, a journey, a song", C_DIM, 0); }
         else text_at(16, y, "QUIT  (or SELECT + START)", C_TXT, 0);
     }
     fill(420, 56, 214, 380, C_PANEL);
@@ -3814,6 +3814,7 @@ static void run_keys(const char *script)
         int seq[8], n = 0;
         char *s2 = 0;
         if (!strcmp(tok, "wait")) { SDL_Delay(1900); continue; }   /* (test: let an animation end) */
+        if (!strncmp(tok, "auto", 4)) { bd_auto(atoi(tok + 4)); continue; }   /* (test: Beat & Bards plays on its own) */
         for (char *b = strtok_r(tok, "+", &s2); b && n < 8; b = strtok_r(0, "+", &s2))
             for (int i = 0; i < B_N; i++) if (!strcmp(b, BTN_NAME[i])) seq[n++] = i;
         for (int i = 0; i < n; i++) btn_set(seq[i], 1, 1);

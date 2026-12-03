@@ -1,39 +1,36 @@
 /* SPDX-License-Identifier: GPL-3.0-only
- * SEGMENT: BEAT & BARDS (Gonzi Audio: Beat & Dungeon, gonziWeb/beat-and-dungeon-fm1, GPL-3.0), a dungeon game on
- * SEGMENT's tracks. Included by main.c (before handle()). The rules are the FM-1 port's, unchanged
- * (third_party/bards: dungeon.h, dungeon_rules.c, dungeon_data.inc, from the game's data/game.json): a dungeon of
- * 4 or 6 rooms, each room opens one track, a D20 gives the rule you compose it by, low rolls curse an earlier track
- * for real (its steps, its sound), creatures put an effect on the new one, a rare blessing lifts a curse.
- * In the game SEGMENT wears the game's 1-bit night look (ink, paper, red; VT323 and Jacquard 24, the game's art:
- * src/bards_gfx.h, tools/gen_bards.py); its pages are DUNGEON, SEQ, LIVE, FX, SOUND, MIX. Entering saves the project
- * that was open (bards_before.sbx); leaving keeps the beat made or goes back to it. */
-#include "../third_party/bards/dungeon.h"
-#define mix bd_hash_mix                     /* (SEGMENT has its own mix(): the game's hash renamed) */
-#include "../third_party/bards/dungeon_rules.c"
-#undef mix
+ * SEGMENT: BEAT & BARDS (Gonzi Audio), the FM-1 port's game (gonziWeb/beat-and-dungeon-fm1, branch bards, GPL-3.0) on
+ * SEGMENT. Included by main.c (before handle()). Four bards are four tracks (drums, bass, melody, texture: SEGMENT's
+ * D1, S1, S2, S3; a weapon's second track opens S4 / S5): a destiny (tempo, key, chords, a D6 per bard and a trait),
+ * the village (a scroll, the recipe or free, per track: pattern A), then 2 to 5 biomes, each a new section (pattern B,
+ * C ...: a mood, a D4 for its chords, a small map to walk with encounters, a merchant, a chest, events), and the tavern
+ * (the song: SEGMENT's chain). Two ways to play: "Me" (the page says what to compose; tempo and key are set) or "Game"
+ * (the game writes everything itself: src/bards_gb_seg.c).
+ * The rules (third_party/bards: bards.h, bards_rules.c, bards_data.inc) and the page's logic (the list of what can be
+ * done, its labels, its actions: ui_bards.c's bo_build, bo_label, bo_do) are the FM-1 port's, unchanged; the drawing
+ * is SEGMENT's, at 640 x 480, in the game's 1-bit night look (VT323, Jacquard 24, the site's engravings:
+ * src/bards_gfx.h, tools/gen_bards.py). Entering saves the project that was open (bards_before.sbx); leaving keeps
+ * the journey's song or goes back to it. */
+#include "../third_party/bards/bards.h"
+#include "../third_party/bards/bards_rules.c"
 #include "bards_gfx.h"
 
 #define SCR_DUNGEON SCR_N                        /* the game's own page (outside SEGMENT's list) */
 static const int BD_SCRS[6] = {SCR_DUNGEON, SCR_SEQ, SCR_LIVE, SCR_FX, SCR_SOUND, SCR_MIX};
-static const char *const BD_SCR_NAME[6] = {"DUNGEON", "SEQ", "LIVE", "FX", "SOUND", "MIX"};
-#define BD_TUMBLE_MS 1300u
-#define BD_ROLL_MS 1700u
+static const char *const BD_SCR_NAME[6] = {"BARDS", "SEQ", "LIVE", "FX", "SOUND", "MIX"};
+#define BB_TUMBLE_MS 1100u      /* the D20 falls and tumbles */
+#define BB_ROLL_MS 1500u        /* .. and rests on its number */
+#define BB_REVEAL_MS 650u       /* the destiny: a bard's D6 every .. */
 
-static struct bd_game bdg;
-static struct {
-    uint8_t on, started, row, crit_line, diff, enc, tempo, sounds, len, visited, empty, menu, menu_row;
-    uint16_t code;
-    Uint32 roll_t, exit_t, msg_t;
-    const char *msg;
-    char note[2][48];
-    int8_t trk[BD_MAX_ROOMS];                    /* each room's track (the track list's index) */
-    char hint[48];
-} bdu;
+static struct bb_game bbg;
+static char bd_hint[48];                         /* the line the music pages show while you compose */
+static struct { uint8_t on, menu, menu_row; } bdu;
 static rgb_t bd_save_pal[40];                    /* SEGMENT's colours, while the game wears its own */
 static SDL_Texture *bd_tfs, *bd_tfb, *bd_tj40, *bd_tj24, *bd_tpic[BDI_N], *bd_font_s_seg;
-static const rgb_t BD_INK = {23, 19, 15}, BD_PAPER = {233, 223, 196}, BD_RED = {196, 44, 38}, BD_GOLD = {214, 170, 80},
-                   BD_DIM = {140, 130, 108}, BD_DARK = {52, 46, 38};
+static const rgb_t BD_INK = {23, 19, 15}, BD_PAPER = {233, 223, 196}, BD_RED = {214, 80, 66}, BD_GOLD = {214, 170, 80},
+                   BD_DIM = {154, 143, 118}, BD_DARK = {52, 46, 38}, BD_DEEP = {12, 10, 8};
 static int bd_active(void) { return bdu.on; }
+static void bd_strcpy(char *d, const char *s, size_t n) { if (n) snprintf(d, n, "%s", s); }
 
 /* ------------------------------------------------------------------ pictures and fonts --- */
 static SDL_Texture *bd_prop_tex(const uint8_t *bits, const uint8_t *w, const uint32_t *off, int h)
@@ -179,319 +176,412 @@ static void bd_theme(int on)
     is = on;
 }
 
-/* ------------------------------------------------------------------ the tracks --- */
-static int bd_find(const char *const *names, int n, const char *want)
-{
-    for (int i = 0; i < n; i++) if (names[i] && !strcmp(names[i], want)) return i;
-    return -1;
-}
-/* the sounds a role may get (by name: SEGMENT's engines and kits), and the words its preset should have */
-static const char *const BD_KITS_DRUMS[] = {"808", "909", "606", "80S", "TRAP", "BOOMBAP", "LO-FI", "HOUSE", "TECHNO",
-                                            "JUNGLE", "ELECTRO", "M.909", "CR-78", "DUST", "ACOUSTIC", "PHONK", 0};
-static const char *const BD_KITS_PERC[] = {"TRIBAL", "AFRO", "LATIN", "AMAPIANO", "CR-78", "SID KIT", "FM KIT", "JAZZ",
-                                           "GLITCH", "DEMBOW", 0};
-static const char *const BD_ENG_ROLE[8][8] = {
-    {0}, {0},
-    {"ANALOG", "FM6", "TB-303", "JUNO-106", "TRIO", "SID", 0},                 /* Bass */
-    {"FM6", "JUNO-106", "PROPHET", "WHEEL", "ANALOG", "CZ-1", 0},              /* Chords */
-    {"PHASE", "GRAIN", "JUNO-106", "CZ-1", "CHOIR", "PHYS", "HIVE", 0},        /* Ambience */
-    {"LOFI", "ANALOG", "FM6", "SID", "PROPHET", "PHYS", 0},                    /* Melody */
-    {"VOICE", "CHOIR", 0},                                                     /* Vocals */
-    {"SAMPLE", 0},                                                             /* Sample */
-};
-static const char *const BD_WORDS[8][8] = {
-    {0}, {0}, {"BASS", "SUB", "303", "ACID", "808", "REESE", 0}, {"PAD", "CHORD", "KEYS", "PIANO", "EP", "STR", "ORGAN", 0},
-    {"PAD", "AMB", "DRONE", "ATMO", "TEXT", "AIR", "WIND", 0}, {"LEAD", "BELL", "PLUCK", "KEY", "LINE", "SOLO", 0}, {0}, {0}};
-static int bd_has_word(const char *n, int role)
-{
-    for (int w = 0; BD_WORDS[role][w]; w++) if (strstr(n, BD_WORDS[role][w])) return 1;
-    return 0;
-}
-static void bd_sound(int ph, int role, unsigned salt)   /* (audio locked) the room's track gets a sound for its role */
-{
-    const sb_api_t *a = ph_api(ph);
-    uint32_t k = ph_k(ph);
-    track_t *t = PT(ph);
-    if (ph_type(ph) == TT_DRM) {
-        const char *const *L = role == 1 ? BD_KITS_PERC : BD_KITS_DRUMS;
-        int n = 0, ok[24];
-        for (int i = 0; L[i] && n < 24; i++) { int kk = bd_find(DRUM_KIT_NAMES, (int)DRUM_KITS, L[i]); if (kk >= 0) ok[n++] = kk; }
-        if (n) { t->p[P_E0] = (int16_t)ok[bd_draw(&bdg, 40 + salt, (unsigned)n) - 1]; a->param_changed(k, P_E0); }
-        return;
-    }
-    int n = 0, ok[8];
-    for (int i = 0; BD_ENG_ROLE[role % 8][i] && n < 8; i++) {
-        int e = bd_find(N_ENGNAME, NENGINES, BD_ENG_ROLE[role % 8][i]);
-        if (e >= 0) ok[n++] = e;
-    }
-    if (!n) return;
-    int e = ok[bd_draw(&bdg, 41 + salt, (unsigned)n) - 1];
-    a->set_engine(k, (uint32_t)e);
-    const engine_t *en = ENGINES[e];
-    int np = en->npresets, cand[256], nc = 0;
-    for (int i = 1; i < np && nc < 256; i++) if (en->presets && en->presets[i].name && bd_has_word(en->presets[i].name, role % 8)) cand[nc++] = i;
-    if (!nc) for (int i = np > 1 ? 1 : 0; i < np && nc < 256; i++) cand[nc++] = i;
-    if (nc) a->apply_preset(k, (uint32_t)cand[bd_draw(&bdg, 42 + salt, (unsigned)nc) - 1]);
-}
-static track_t *bd_room_track(unsigned r, int *ph)
-{
-    if (r >= BD_MAX_ROOMS || bdu.trk[r] < 0 || bdu.trk[r] >= ntr) return 0;
-    *ph = trp[bdu.trk[r]];
-    return *ph < NPHYS ? PT(*ph) : 0;
-}
-static void bd_open_track(void)                  /* the room opens its track (the next in the list) */
-{
-    const struct bd_room *r = &bdg.room[bdg.current];
-    int drum = bd_role_has_pads(r->role), i;
-    lock();
-    i = tr_add(drum ? TT_DRM : TT_SYN);
-    if (i < 0 && drum) i = tr_add(TT_SYN);       /* (the four drum tracks taken: a synth plays it) */
-    if (i >= 0) {
-        int ph = trp[i];
-        track_t *t = PT(ph);
-        if (bdu.sounds) bd_sound(ph, r->role, bdg.current * 7u);
-        t->p[P_SLEN] = 32;                       /* two bars: a curse can take one */
-        ph_api(ph)->param_changed(ph_k(ph), P_SLEN);
-        ui.k = i;
-    }
-    bdu.trk[bdg.current] = (int8_t)i;
-    unlock();
-    ui.dirty = 1;
-}
-static int bd_filled(const track_t *t, int drum, int i)
-{
-    if (drum) return (t->dstep[i].on[0] | t->dstep[i].on[1]) != 0;
-    return t->step[i].time == ST_NOTE && t->step[i].n;
-}
-static void bd_clear(track_t *t, int drum, int i)
-{
-    if (drum) memset(&t->dstep[i], 0, sizeof t->dstep[i]);
-    else { memset(&t->step[i], 0, sizeof t->step[i]); t->step[i].time = ST_REST; }
-    t->micro[i] = 0;
-}
-static void bd_say(int w, const char *fmt, int v)
-{
-    snprintf(bdu.note[w & 1], sizeof bdu.note[0], fmt, v);
-}
-/* the curse of room ri's entry, on its target track, for real */
-static void bd_fx_curse(unsigned ri)
-{
-    const struct bd_room *r = &bdg.room[ri];
-    unsigned c = r->curse, force = bd_curse_force(c);
-    int ph = -1, i;
-    bdu.note[0][0] = bdu.note[1][0] = 0;
-    if (c <= BD_C_PORTE || r->target >= BD_MAX_ROOMS) return;
-    track_t *t = bd_room_track(r->target, &ph);
-    if (!t) return;
-    int drum = ph_type(ph) == TT_DRM, len = iclamp(t->p[P_SLEN], 1, NSTEP);
-    char who[16];
-    snprintf(who, sizeof who, "Track %d: ", r->target + 1);
-    union { step_t s[NSTEP]; dstep_t d[NSTEP]; } tmp;
-    int8_t tm[NSTEP];
-    lock();
-    if (c == BD_C_MESURE) {
-        if (len > 16) { t->p[P_SLEN] = (int16_t)(len - 16); snprintf(bdu.note[0], 48, "%slast bar gone", who); }
-        else { for (i = len / 2; i < len; i++) bd_clear(t, drum, i); snprintf(bdu.note[0], 48, "%ssecond half cleared", who); }
-    } else if (c == BD_C_UNESURDEUX) {
-        int n = 0;
-        for (i = 0; i < len; i++)
-            if (bd_filled(t, drum, i) && (n++ & 1)) {
-                bd_clear(t, drum, i);
-                while (!drum && i + 1 < len && t->step[i + 1].time == ST_TIE) bd_clear(t, drum, ++i);
-            }
-        snprintf(bdu.note[0], 48, "%severy other note gone", who);
-    } else if (c == BD_C_DEPOUILLEE) {
-        t->p[P_DIST] = t->p[P_CHOR] = t->p[P_DLY] = t->p[P_REV] = 0;
-        t->p[P_ITYPE] = 0;
-        if (drum) { IN[0]->drum_g_set((uint32_t)(ph - NPART), 1, 0); IN[0]->drum_g_set((uint32_t)(ph - NPART), 2, 0); }
-        snprintf(bdu.note[0], 48, "%seffects removed", who);
-    } else if (c >= BD_C_RETOURNEE && c < BD_C_APLATIE) {
-        int span = force == 1 ? 8 : force == 2 ? 16 : len, a0, j;
-        if (span > len) span = len;
-        a0 = len - span;
-        for (j = 0; j < span; j++) {
-            if (drum) tmp.d[j] = t->dstep[a0 + span - 1 - j]; else tmp.s[j] = t->step[a0 + span - 1 - j];
-            tm[j] = t->micro[a0 + span - 1 - j];
-        }
-        if (!drum)                               /* a note's ties then come before it: note first, ties after */
-            for (j = 0; j < span; j++)
-                if (tmp.s[j].time == ST_TIE) {
-                    int e = j;
-                    while (e < span && tmp.s[e].time == ST_TIE) e++;
-                    if (e < span && tmp.s[e].time == ST_NOTE) { step_t n = tmp.s[e]; tmp.s[e] = tmp.s[j]; tmp.s[j] = n; }
-                    j = e;
-                }
-        for (j = 0; j < span; j++) {
-            if (drum) t->dstep[a0 + j] = tmp.d[j]; else t->step[a0 + j] = tmp.s[j];
-            t->micro[a0 + j] = tm[j];
-        }
-        snprintf(bdu.note[0], 48, "%splayed backwards", who);
-        bd_say(1, "the last %d steps", span);
-    } else if (c >= BD_C_APLATIE && c < BD_C_FAUSSE) {
-        for (i = 0; i < len; i++)
-            if (bd_filled(t, drum, i)) {
-                if (drum) {
-                    for (int b = 0; b < 4; b++) t->dstep[i].lvl[b] = force == 1 ? 0 : 0xFF;   /* LV_NORM / LV_HARD */
-                } else {
-                    t->step[i].vel = force == 1 ? 100 : 127;
-                    t->step[i].lvl = 0;
-                    if (force == 1) t->step[i].flags &= (uint8_t)~SF_ACCENT;
-                }
-            }
-        snprintf(bdu.note[0], 48, "%svelocities flattened", who);
-        bd_say(1, "velocity %d", force == 1 ? 100 : 127);
-    } else if (c >= BD_C_FAUSSE && c < BD_C_PLOMBEE) {
-        static const uint8_t DT[3] = {56, 76, 110};
-        t->p[P_DETUNE] = DT[(force - 1) % 3];
-        ph_api(ph)->param_changed(ph_k(ph), P_DETUNE);
-        snprintf(bdu.note[0], 48, "%sdetuned", who);
-        bd_say(1, "detune %d", t->p[P_DETUNE]);
-    } else if (c >= BD_C_PLOMBEE && c < BD_C_RETARD) {
-        static const int8_t DN[3] = {-1, -5, -12}, UP[3] = {2, 7, 12};
-        int sh = c < BD_C_ENVOLEE ? DN[(force - 1) % 3] : UP[(force - 1) % 3];
-        if (!drum)
-            for (i = 0; i < NSTEP; i++)
-                for (int j = 0; j < t->step[i].n && j < 4; j++) t->step[i].note[j] = (uint8_t)iclamp(t->step[i].note[j] + sh, 0, 127);
-        snprintf(bdu.note[0], 48, "%stransposed", who);
-        snprintf(bdu.note[1], 48, "%+d semitones", sh);
-    } else if (c >= BD_C_RETARD && c < BD_C_TROUEE) {
-        if (force == 1) {
-            for (i = 0; i < len; i++) if (bd_filled(t, drum, i)) t->micro[i] = (int8_t)iclamp(t->micro[i] + 31, MICRO_MIN, MICRO_MAX);
-            bd_say(1, "half a step late", 0);
-        } else {
-            int sh = force == 2 ? 1 : 2;
-            for (i = 0; i < len; i++) { if (drum) tmp.d[i] = t->dstep[i]; else tmp.s[i] = t->step[i]; tm[i] = t->micro[i]; }
-            for (i = 0; i < len; i++) {
-                if (drum) t->dstep[(i + sh) % len] = tmp.d[i]; else t->step[(i + sh) % len] = tmp.s[i];
-                t->micro[(i + sh) % len] = tm[i];
-            }
-            bd_say(1, sh > 1 ? "late by %d steps" : "late by %d step", sh);
-        }
-        snprintf(bdu.note[0], 48, "%sdelayed", who);
-    } else if (c == BD_C_TROUEE) {
-        for (i = 0; i < len; i++) if ((i & 15) >= 12) bd_clear(t, drum, i);
-        snprintf(bdu.note[0], 48, "%slast beat of each bar cleared", who);
-    }
-    ph_api(ph)->param_changed(ph_k(ph), P_SLEN);
-    unlock();
-    ui.dirty = 1;
-}
-/* the creature: 1 Nymph DELAY, 2 Spectre REVERB, 3 Will-o'-the-wisp PAN, 4 Fog FILTER, 5 Dragon DRIVE, 6 Sirens CHORUS;
- * tamed (force 4): an adult's dose, yours to change */
-static void bd_fx_creature(void)
-{
-    const struct bd_room *r = &bdg.room[bdg.current];
-    unsigned c = r->creature, lv = r->force >= 4 ? 2 : r->force;
-    static const uint8_t AMT[3] = {26, 51, 89};
-    int ph = -1;
-    track_t *t = bd_room_track(bdg.current, &ph);
-    bdu.note[0][0] = bdu.note[1][0] = 0;
-    if (!c || !lv || !t) return;
-    int drum = ph_type(ph) == TT_DRM, a = AMT[lv - 1];
-    lock();
-    switch (c) {
-    case 1:
-        if (drum) IN[0]->drum_g_set((uint32_t)(ph - NPART), 2, a); else t->p[P_DLY] = (int16_t)a;
-        bd_say(0, "Track delay %d%%", a * 100 / 127);
-        break;
-    case 2:
-        if (drum) IN[0]->drum_g_set((uint32_t)(ph - NPART), 1, a); else t->p[P_REV] = (int16_t)a;
-        bd_say(0, "Track reverb %d%%", a * 100 / 127);
-        break;
-    case 3: {
-        static const int8_t PAN[3] = {16, 32, 63};
-        int side = bd_draw(&bdg, 42, 2) == 1 ? -1 : 1;
-        t->p[P_PAN] = (int16_t)(side * PAN[lv - 1]);
-        bd_say(0, side < 0 ? "Panned left %d%%" : "Panned right %d%%", PAN[lv - 1] * 100 / 63);
-        break;
-    }
-    case 4: {
-        static const int8_t LP[3] = {-18, -32, -50};
-        t->p[P_TFLT] = LP[lv - 1];
-        bd_say(0, "Low-pass filter %d%%", -LP[lv - 1] * 100 / 64);
-        break;
-    }
-    case 5: t->p[P_DIST] = (int16_t)a; bd_say(0, "Track drive %d%%", a * 100 / 127); break;
-    default: t->p[P_CHOR] = (int16_t)a; bd_say(0, "Track chorus %d%%", a * 100 / 127); break;
-    }
-    unlock();
-    if (r->force >= 4) snprintf(bdu.note[1], 48, "Tamed: set the dose yourself (SOUND)");
-    ui.dirty = 1;
-}
 
-/* ------------------------------------------------------------------ the game --- */
-static void bd_msg(const char *m) { bdu.msg = m; bdu.msg_t = SDL_GetTicks(); }
-static void bd_hint_set(void)
+/* ------------------------------------------------------------------ the music: SEGMENT's tracks --- */
+#include "bards_gb_seg.c"                        /* the game does all: it writes on the bards' tracks */
+static void bb_fx_new(void)   /* (audio locked) a journey begins: an empty project, the four bards' tracks */
 {
-    const struct bd_room *r = &bdg.room[bdg.current % BD_MAX_ROOMS];
-    char rule[40];
-    snprintf(rule, sizeof rule, "%s", bd_t_rule(&bdg, r->family, r->line));
-    for (char *p = rule; *p; p++) if (*p >= 'a' && *p <= 'z') *p -= 32;
-    snprintf(bdu.hint, sizeof bdu.hint, "ROOM %d: %s", bdg.current + 1, rule);
-}
-static void bd_enter_room(void)
-{
-    bd_open_track();
-    bd_fx_curse(bdg.current);
-    if (bdg.room[bdg.current].creature) {
-        char keep[2][48];
-        memcpy(keep, bdu.note, sizeof keep);
-        bd_fx_creature();
-        if (keep[0][0]) { memcpy(bdu.note[1], bdu.note[0], 48); memcpy(bdu.note[0], keep[0], 48); }
-    }
-    bdg.phase = BD_COMPOSE;
-    bdu.visited = bdu.empty = 0;
-    bd_hint_set();
-}
-static void bd_throw(void)
-{
-    bdu.msg = 0;
-    bd_roll(&bdg);
-    bdg.phase = BD_ROLLING;
-    bdu.roll_t = SDL_GetTicks();
-}
-static int bd_track_empty(unsigned r)
-{
-    int ph = -1;
-    track_t *t = bd_room_track(r, &ph);
-    return !t || ph_api(ph)->tempty(ph_k(ph));
-}
-static void bd_before_path(char *o) { snprintf(o, 700, "%sbards_before.sbx", proj_dir); }
-static void bd_descend(void)                     /* the preparation done: a new dungeon, an empty project */
-{
-    char p[700];
+    static const int TYPE[4] = {TT_DRM, TT_SYN, TT_SYN, TT_SYN};
     if (playing()) transport(0);
-    bd_new(&bdg, bdu.code, bdu.diff, bdu.enc, bdu.tempo, bdu.len);
-    lock();
     project_new();
-    ntr = 0;                                     /* no track at the start: each room opens one */
+    ntr = 0;
+    for (int k = 0; k < 6; k++) bg_ph[k] = -1;
+    for (int k = 0; k < 4; k++) {
+        int i = tr_add(TYPE[k]);
+        if (i < 0) continue;
+        int ph = trp[i];
+        bg_ph[k] = (int8_t)ph;
+        PT(ph)->p[P_SLEN] = BG_T;
+        PT(ph)->p[P_SDIV] = 2;
+        ph_api(ph)->param_changed(ph_k(ph), P_SLEN);
+    }
     mutes_apply();
-    if (bdg.tempo_mode) g_set(G_BPM, iclamp((int)bd_tempo_bpm(&bdg), GP[G_BPM].min, GP[G_BPM].max));
-    unlock();
-    (void)p;
-    memset(bdu.trk, -1, sizeof bdu.trk);
-    bdu.hint[0] = 0;
-    bdu.started = 1;
-    bdu.msg = 0;
+    pat_cur = 0;
+    pat_queue = -1;
+    chain_on = 0;
     ui.k = 0;
     ui.dirty = 1;
 }
+static void bb_fx_destiny(void)   /* the tempo and the key (each track's SCALE: the keys play in it) */
+{
+    g_set(G_BPM, iclamp((int)bbg.tempo, GP[G_BPM].min, GP[G_BPM].max));
+    for (int k = 0; k < 4; k++)
+        if (bg_ph[k] >= 0) { PT(bg_ph[k])->p[P_ROOT] = (int16_t)bbg.note; PT(bg_ph[k])->p[P_SCALE] = (int16_t)(bbg.mode ? 1 : 2); }
+}
+
+/* ------------------------------------------------------------------ words (ui_bards.c's) --- */
+static const char *const BB_SHARP[12] = {"C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"};
+static const char *const BB_FLAT[12] = {"C", "Db", "D", "Eb", "E", "F", "Gb", "G", "Ab", "A", "Bb", "B"};
+static int bb_flat(void) { int r = bbg.note; return bbg.mode ? (r == 5 || r == 10 || r == 3 || r == 8 || r == 1) : (r == 2 || r == 7 || r == 0 || r == 5 || r == 10); }
+static const char *bb_note(int n) { return (bb_flat() ? BB_FLAT : BB_SHARP)[n % 12]; }
+static void bb_cat(char *b, const char *s) { size_t n = strlen(b); if (n < 95u) bd_strcpy(b + n, s, 96u - n); }   /* (b: 96 bytes) */
+static void bb_catn(char *b, int32_t v) { char n[12]; snprintf(n, sizeof n, "%d", (int)v); bb_cat(b, n); }
+static void bb_chords(char *b, const struct bb_section *x)   /* "Am F C G" */
+{
+    int i, d, r, m, s;
+    for (i = 0; i < 4; i++) {
+        bb_chord(&bbg, x, i, &d, &r, &m, &s);
+        if (i) bb_cat(b, " ");
+        bb_cat(b, bb_note(r));
+        bb_cat(b, s ? "sus" : m ? "m" : "");
+    }
+}
+static const char *bb_track(int b) { return bb_str(bb_t_track[b & 3]); }
+static void bb_hint(const char *a, const char *b)
+{
+    bd_hint[0] = 0;
+    bd_strcpy(bd_hint, a, sizeof bd_hint);
+    if (b) { bd_strcpy(bd_hint + strlen(bd_hint), ": ", sizeof bd_hint - strlen(bd_hint)); bd_strcpy(bd_hint + strlen(bd_hint), b, sizeof bd_hint - strlen(bd_hint)); }
+    for (char *p = bd_hint; *p; p++) if (*p >= 'a' && *p <= 'z') *p = (char)(*p - 32);
+}
+
+/* ------------------------------------------------------------------ the page's list (ui_bards.c's) --- */
+enum { BO_MAX = 16 };
+enum bo_kind {
+    BO_FATE, BO_VILLAGE, BO_VILLAGE_OPT, BO_COMPOSED, BO_ROAD, BO_ROAD_THEME, BO_REROLL, BO_OK, BO_APPR, BO_HELP, BO_CARD,
+    BO_ROLL, BO_PRIME, BO_OFFER, BO_FREE, BO_SAC, BO_SECOND, BO_LOADED, BO_DOSE, BO_UNDO, BO_BUY, BO_EV, BO_CUT,
+    BO_REFRAIN, BO_NEW, BO_EXIT, BO_BAG, BO_ON, BO_CANCEL, BO_DISCARD, BO_HAND,
+    BO_SET, BO_LEAVE                             /* (SEGMENT: the preparation's settings; leave the game) */
+};
+struct bo { uint8_t kind; int8_t arg; };
+static struct {
+    uint8_t on, started, confirm, cur, top, nopt, pose;
+    uint8_t gbok;
+    uint16_t seq;
+    uint8_t arm;
+    char hm[28];
+    uint32_t roll_t, reveal_t, sig;
+    const char *msg;
+    struct bo opt[BO_MAX + 6];
+} bbu;
+static void bo_add(uint32_t kind, int arg) { if (bbu.nopt < BO_MAX) { bbu.opt[bbu.nopt].kind = (uint8_t)kind; bbu.opt[bbu.nopt].arg = (int8_t)arg; bbu.nopt++; } }
+static void bo_build(void)
+{
+    const struct bb_game *g = &bbg;
+    const struct bb_enc *e = &g->enc;
+    int i;
+    bbu.nopt = 0;
+    switch (g->screen) {
+    case BB_PREP: bo_add(BO_FATE, 0); break;
+    case BB_DESTINY: if (g->revealed >= 4) bo_add(BO_VILLAGE, 0); break;
+    case BB_VILLAGE:
+        for (i = bb_scrolls_offered(g) ? 0 : 2; i < 4; i++) bo_add(BO_VILLAGE_OPT, i);
+        bo_add(BO_COMPOSED, 0);
+        break;
+    case BB_PASSAGE:
+        for (i = 0; i < 2; i++) { bo_add(BO_ROAD, i); if (bb_passage_kind(g) == 1) bo_add(BO_ROAD_THEME, i); }
+        if (g->advanced && !g->pass_rerolled) bo_add(BO_REROLL, 0);
+        break;
+    case BB_TAVERN:
+        for (i = 0; i < g->nsec; i++) bo_add(BO_REFRAIN, i);
+        bo_add(BO_NEW, 0);
+        break;
+    case BB_BIOME:
+        switch (g->act) {
+        case BB_INFO: case BB_CHEST: case BB_EVRESULT: case BB_ROLE: bo_add(BO_OK, 0); break;
+        case BB_BREAK: for (i = 0; i < 4; i++) bo_add(BO_CUT, i); break;
+        case BB_MERCHANT: for (i = 0; i < 3; i++) if (g->offer[i] >= 0) bo_add(BO_BUY, i); bo_add(BO_OK, 0); break;
+        case BB_EVENT: bo_add(BO_EV, 0); bo_add(BO_EV, 1); break;
+        case BB_ENC:
+            if (e->step == 0) {
+                for (i = 0; i < 3; i++) bo_add(BO_APPR, i);
+                bo_add(BO_HELP, 0); bo_add(BO_CARD, 0); bo_add(BO_ROLL, 0);
+            } else if (e->step == 1) {
+                if (e->prime == BB_PRIME_ASK) { bo_add(BO_PRIME, 0); bo_add(BO_PRIME, 1); break; }
+                for (i = 0; i < e->noffers; i++) bo_add(BO_OFFER, i);
+                if (e->crit) bo_add(BO_FREE, 0);
+                if (!e->ok) {
+                    for (i = 0; i < g->ncards; i++) bo_add(BO_SAC, i);
+                    if (bb_has(g, BB_SECOND) >= 0) bo_add(BO_SECOND, 0);
+                    if (bb_has(g, BB_LOADED) >= 0) bo_add(BO_LOADED, 0);
+                }
+            } else if (e->step == 2) for (i = 0; i < BB_DOSES; i++) bo_add(BO_DOSE, i);
+            else { bo_add(BO_OK, 0); bo_add(BO_UNDO, 0); }
+            break;
+        default:   /* walking */
+            if (bb_hand_full(g)) { for (i = 0; i < g->ncards; i++) bo_add(BO_DISCARD, i); break; }
+            if (bbu.pose) { for (i = 0; i < 4; i++) bo_add(BO_ON, i); bo_add(BO_CANCEL, 0); break; }
+            if (g->map.pos == g->map.out) bo_add(BO_EXIT, 0);
+            for (i = 0; i < 4; i++) if (g->hand[i] == 1 && g->htrk[i]) bo_add(BO_HAND, i);   /* an Ambidextre: which track plays here */
+            for (i = 0; i < g->ncards; i++) bo_add(BO_BAG, i);
+            break;
+        }
+        break;
+    }
+    if (bbu.cur >= bbu.nopt) bbu.cur = bbu.nopt ? bbu.nopt - 1u : 0u;
+    if (bbu.cur < bbu.top) bbu.top = bbu.cur;
+}
+static void bo_label(char *b, const struct bo *o)
+{
+    const struct bb_game *g = &bbg;
+    const struct bb_enc *e = &g->enc;
+    int a = o->arg, c;
+    b[0] = 0;
+    switch (o->kind) {
+    case BO_FATE: bb_cat(b, bbu.confirm ? "OCT+ again: tracks 1-4 cleared" : "Let fate decide"); break;
+    case BO_VILLAGE: bb_cat(b, "To the village"); break;
+    case BO_VILLAGE_OPT:
+        c = bb_village_choice(g, bb_vbard(g), a);
+        if (c < BB_RECIPE) { bb_cat(b, "Scroll: "); bb_cat(b, bb_str(bb_t_scroll[bb_vbard(g)][c][0])); }
+        else bb_cat(b, c == BB_RECIPE ? "The recipe" : "Free");
+        break;
+    case BO_COMPOSED: bb_cat(b, g->vsel < 0 ? "(pick, then compose)" : "It's composed"); break;
+    case BO_ROAD: case BO_ROAD_THEME:
+        bb_cat(b, bb_str(bb_t_biome[g->pass_biome[a]]));
+        if (g->pass_role[a] >= 0) { bb_cat(b, " - "); bb_cat(b, bb_str(bb_t_role[g->pass_role[a]][0])); }
+        else if (bb_passage_kind(g) == 1) bb_cat(b, o->kind == BO_ROAD_THEME ? " - back to the theme" : " - go on");
+        break;
+    case BO_REROLL: bb_cat(b, "Reroll the roles (once)"); break;
+    case BO_OK: bb_cat(b, g->act == BB_MERCHANT ? "Leave" : g->act == BB_ENC ? "Continue" : "Done"); break;
+    case BO_APPR:
+        c = bb_appr_bard(g, a);
+        bb_cat(b, bb_str(bb_t_appr[bb_sec((struct bb_game *)g)->biome][e->idx][a]));
+        bb_cat(b, bb_approach_open(g, a) ? (c == e->bard ? " <" : "") : " (led)");
+        break;
+    case BO_HELP: bb_cat(b, "Help +2: "); bb_cat(b, e->help < 0 ? "none" : bb_str(bb_t_bard[e->help])); break;
+    case BO_CARD: bb_cat(b, "Card +2: "); bb_cat(b, e->card_slot < 0 ? "none" : bb_str(bb_t_card[g->cards[e->card_slot]][0])); break;
+    case BO_ROLL: bb_cat(b, e->bard < 0 ? "(pick a bard)" : "ROLL THE D20"); break;
+    case BO_PRIME: bb_cat(b, a ? "Draw a card" : "Take 2 gold"); break;
+    case BO_OFFER: bb_cat(b, bb_str(bb_t_transfo[e->bard][e->offers[a]])); break;
+    case BO_FREE: bb_cat(b, "My own idea"); break;
+    case BO_SAC: c = g->cards[a]; bb_cat(b, "Sacrifice "); bb_cat(b, bb_str(bb_t_card[c][0])); bb_cat(b, bb_sacrifice_bonus(g, c) == 4 ? " +4" : " +2"); break;
+    case BO_SECOND: bb_cat(b, "Second chance: another"); break;
+    case BO_LOADED: bb_cat(b, "Loaded die: roll again"); break;
+    case BO_DOSE: bb_cat(b, bb_str(bb_t_dose[a][0])); bb_cat(b, ": "); bb_cat(b, bb_str(bb_t_dose[a][1])); break;
+    case BO_UNDO: bb_cat(b, "Undo the change"); break;
+    case BO_BUY: c = g->offer[a]; bb_cat(b, bb_str(bb_t_card[c][0])); bb_cat(b, " - "); bb_catn(b, bb_price(c)); bb_cat(b, " gold"); break;
+    case BO_EV: bb_cat(b, bb_str(bb_t_event[g->event][1 + a])); for (c = 0; b[c]; c++) if (b[c] == ':') b[c] = 0; break;
+    case BO_CUT: bb_cat(b, "Mute the "); bb_cat(b, bb_track(a)); break;
+    case BO_REFRAIN:
+        bb_cat(b, a == g->refrain ? "> " : "  ");
+        bb_cat(b, bb_str(bb_t_biome[g->sec[a].biome]));
+        bb_cat(b, " - "); bb_catn(b, g->sec[a].ok); bb_cat(b, g->sec[a].ok == 1 ? " win" : " wins");
+        if (a == g->advised) bb_cat(b, " *");
+        break;
+    case BO_NEW: bb_cat(b, "New journey"); break;
+    case BO_EXIT: bb_cat(b, "EXIT the biome"); break;
+    case BO_BAG: case BO_DISCARD:
+        c = g->cards[a];
+        bb_cat(b, o->kind == BO_DISCARD ? "Throw away " : "");
+        bb_cat(b, bb_str(bb_t_card[c][0])); bb_cat(b, " ("); bb_cat(b, bb_str(bb_t_kind[bb_card_kind[c]])); bb_cat(b, ")");
+        break;
+    case BO_ON: bb_cat(b, "On the "); bb_cat(b, bb_track(a)); break;
+    case BO_CANCEL: bb_cat(b, "Cancel"); break;
+    case BO_HAND:
+        bb_cat(b, bb_track(a)); bb_cat(b, " plays: track ");
+        bb_catn(b, ((bb_sec((struct bb_game *)g)->two >> a) & 1 ? g->htrk[a & 3] : a) + 1);
+        break;
+    default: break;
+    }
+}
+/* the game does all: the change won (or suffered) written on the bard's track, the card played before the roll too */
+static void bg_enc(const int acc[4])
+{
+    const struct bb_enc *e = &bbg.enc;
+    int c = e->card, k;
+    bbu.gbok = 0;
+    if (bbg.act != BB_ENC || e->step != 3) return;
+    if (e->tr >= 0 && bg_change(e->bard, e->tr, e->dose)) bbu.gbok |= 1;
+    if (c >= 0) {
+        k = bb_card_kind[c];
+        if ((k == 0 || k == 2) ? bg_card(e->bard, c) : k == 4 ? bg_harm(c, acc) : k == 1 ? bbg.htrk[e->bard & 3] != 0 : 0) bbu.gbok |= 2;
+    }
+}
+static void bo_do(const struct bo *o)
+{
+    struct bb_game *g = &bbg;
+    struct bb_enc *e = &g->enc;
+    int a = o->arg, c, acc[4], was = g->screen;
+    bbu.msg = 0;
+    bg_acc(g->nsec ? bb_sec(g) : 0, acc);              /* (the chords before a harmony card) */
+    switch (o->kind) {
+    case BO_FATE:
+        if (!bbu.confirm) { bbu.confirm = 1; break; }
+        if (playing()) { bbu.msg = "STOP TO BEGIN"; break; }
+        bbu.confirm = 0;
+        bb_fx_new();
+        bg_new();
+        bb_destiny(g);
+        bg_sounds();                                  /* (SEGMENT: new tracks, a sound for each role either way) */
+        bb_fx_destiny();
+        bbu.reveal_t = SDL_GetTicks();
+        break;
+    case BO_VILLAGE: bb_to_village(g); break;
+    case BO_VILLAGE_OPT:
+        bb_village_select(g, a);
+        if (g->play && g->vsel == a && (c = bb_village_choice(g, bb_vbard(g), a)) < BB_RECIPE) {
+            bg_scroll(bb_vbard(g), c);
+            bbu.msg = "WRITTEN: PLAY TO LISTEN";
+        }
+        break;
+    case BO_COMPOSED:
+        if (g->vsel < 0) { bbu.msg = "PICK A SCROLL, THE RECIPE OR FREE"; break; }
+        bb_village_done(g);
+        bbu.cur = 0;
+        break;
+    case BO_ROAD: case BO_ROAD_THEME:
+        bb_passage_choose(g, a, o->kind == BO_ROAD_THEME);
+        if (g->play && g->screen == BB_BIOME) bg_biome();
+        bbu.cur = 0;
+        break;
+    case BO_REROLL: bb_reroll_roles(g); break;
+    case BO_OK:
+        if (g->act == BB_INFO) bb_info_done(g);
+        else if (g->act == BB_CHEST) bb_chest_ok(g);
+        else if (g->act == BB_EVRESULT) bb_event_ok(g);
+        else if (g->act == BB_ROLE) bb_role_done(g);
+        else if (g->act == BB_MERCHANT) bb_leave_merchant(g);
+        else if (g->act == BB_ENC) bb_enc_done(g);
+        bbu.cur = 0;
+        break;
+    case BO_APPR: bb_enc_choose(g, a); if (!bb_approach_open(g, a)) bbu.msg = "THIS BARD ALREADY LED HERE"; break;
+    case BO_HELP: if (e->bard < 0) bbu.msg = "PICK A BARD FIRST"; else bb_enc_cycle_help(g); break;
+    case BO_CARD: bb_enc_cycle_card(g); break;
+    case BO_ROLL: if (e->bard < 0) bbu.msg = "PICK A BARD FIRST"; else { bb_enc_roll(g); bbu.cur = 0; } break;
+    case BO_PRIME: bb_enc_prime(g, a); bbu.cur = 0; break;
+    case BO_OFFER: bb_enc_pick(g, a); bbu.cur = 1; break;
+    case BO_FREE: if (g->play) bg_mark(); bb_enc_free(g); if (g->play) bg_enc(acc); bbu.cur = 0; break;
+    case BO_SAC: bb_sacrifice(g, a); break;
+    case BO_SECOND: bb_enc_second(g); bbu.cur = 0; break;
+    case BO_LOADED: bb_enc_loaded(g); bbu.cur = 0; break;
+    case BO_DOSE: if (g->play) bg_mark(); bb_enc_dose(g, a); if (g->play) bg_enc(acc); bbu.cur = 0; break;
+    case BO_UNDO: if (g->play) bg_undo(); bb_enc_undo(g); bbu.cur = 0; break;
+    case BO_BUY: if (bb_hand_full(g)) bbu.msg = "THE HAND IS FULL"; else if (g->gold < bb_price(g->offer[a])) bbu.msg = "NOT ENOUGH GOLD"; else bb_buy(g, a); break;
+    case BO_EV: bb_event_choose(g, a); bbu.cur = 0; break;
+    case BO_CUT: bb_break_cut(g, a); bbu.cur = 0; break;
+    case BO_REFRAIN: bb_set_refrain(g, a); if (g->play) bg_encore(); break;
+    case BO_NEW: bb_new(g); bbu.seq = g->roll_seq; bbu.arm = g->arm_seq; bbu.cur = 0; bd_hint[0] = 0; break;
+    case BO_EXIT:
+        bb_exit_biome(g);
+        if (g->play && g->act == BB_ROLE && bb_sec(g)->role == BB_ROLE_PEAK) bbu.gbok = (uint8_t)bg_apogee();
+        bbu.cur = 0;
+        break;
+    case BO_BAG:
+        c = g->cards[a];
+        if (bb_card_kind[c] <= 2) { bbu.pose = (uint8_t)(a + 1); bbu.cur = 0; }   /* a spell, a weapon, a technique: on which track? */
+        else if (!bb_card_use(g, a)) bbu.msg = bb_card_kind[c] == 3 ? "AN OBJECT: IT WORKS ON ITS OWN" : "NOT HERE";
+        else if (g->play && bb_card_kind[c] == 4) bbu.msg = bg_harm(c, acc) ? "WRITTEN ON THE SECTION" : "DO IT BY HAND";
+        break;
+    case BO_ON:
+        c = g->cards[(bbu.pose - 1) % BB_MAX_CARDS];
+        if (bb_card_on(g, bbu.pose - 1, a) && g->play && bb_card_kind[c] != 1) bbu.msg = bg_card(a, c) ? "WRITTEN: PLAY TO LISTEN" : "DO IT BY HAND";
+        bbu.pose = 0;
+        bbu.cur = 0;
+        break;
+    case BO_CANCEL: bbu.pose = 0; break;
+    case BO_DISCARD: bb_discard(g, a); bbu.cur = 0; break;
+    case BO_HAND:                                     /* an Ambidextre: the other track plays in this section */
+        c = !((bb_sec(g)->two >> a) & 1);
+        bb_hand_choose(g, a, c);
+        if (g->play) (void)bg_two(a, c);
+        bbu.msg = c ? "THE SECOND TRACK PLAYS HERE" : "THE FIRST TRACK PLAYS HERE";
+        break;
+    default: break;
+    }
+    if (g->arm_seq != bbu.arm) {                      /* a weapon (laid, or played before a roll): the bard's second track */
+        int r;
+        bbu.arm = g->arm_seq;
+        r = bg_hand(g->arm_last, g->play);
+        bbu.hm[0] = 0;
+        if (r == 1) {
+            bb_cat(bbu.hm, "TRACK "); bb_catn(bbu.hm, g->htrk[g->arm_last & 3] + 1);
+            bb_cat(bbu.hm, !g->play ? ": YOURS, NEW SOUND" : g->hand[g->arm_last & 3] == 2 ? ": SAME NOTES" : ": IT PLAYS HERE");
+        } else bb_cat(bbu.hm, r ? "NO TRACK LEFT: NEW SOUND" : "DO IT BY HAND");
+        bbu.msg = bbu.hm;
+    }
+    if (g->play) bg_sync();
+    if (g->play && was != BB_TAVERN && g->screen == BB_TAVERN) bg_song();
+}
+
+
+/* ------------------------------------------------------------------ SEGMENT: the list with the settings, the actions */
+static void bd_build(void)
+{
+    uint8_t keep = bbu.cur;
+    bo_build();
+    if (bbg.screen == BB_PREP) {                 /* (bo_build's list there is one line long: the cursor kept) */
+        bbu.cur = keep;                 /* the preparation: its four settings first, then fate, then leave */
+        struct bo f = bbu.opt[0];
+        bbu.nopt = 0;
+        for (int i = 0; i < 4; i++) bo_add(BO_SET, i);
+        bbu.opt[bbu.nopt++] = f;
+        bbu.opt[bbu.nopt].kind = BO_LEAVE; bbu.opt[bbu.nopt].arg = 0; bbu.nopt++;
+    }
+    if (bbu.cur >= bbu.nopt) bbu.cur = bbu.nopt ? bbu.nopt - 1u : 0u;
+}
+static void bd_label(char *b, const struct bo *o)
+{
+    static const char *const LV[3] = {"Apprentice", "Journeyman", "Master"};
+    if (o->kind == BO_LEAVE) { b[0] = 0; bb_cat(b, "Leave the game"); return; }
+    if (o->kind != BO_SET) { bo_label(b, o); return; }
+    b[0] = 0;
+    switch (o->arg) {
+    case 0: bb_cat(b, "Length: "); bb_catn(b, bbg.nb); bb_cat(b, " biomes"); break;
+    case 1: bb_cat(b, "Guidance: "); bb_cat(b, LV[bbg.level % 3]); break;
+    case 2: bb_cat(b, "Roles: "); bb_cat(b, bbg.level ? (bbg.advanced ? "on" : "off") : "- (not for apprentices)"); break;
+    default: bb_cat(b, "Play: "); bb_cat(b, bbg.play ? "the game does all" : "I compose"); break;
+    }
+}
+static void bd_quit(int keep);
+static void bd_do(const struct bo *o)
+{
+    if (o->kind == BO_LEAVE) { bd_quit(0); return; }
+    if (o->kind == BO_SET) return;
+    bg_transport_req = 0;
+    lock();
+    bo_do(o);
+    unlock();
+    if (bbg.roll_seq != bbu.seq) {
+        bbu.roll_t = SDL_GetTicks();
+        if (bbg.die_kind != 20) bbu.seq = bbg.roll_seq;
+    }
+    if (bg_transport_req && !playing()) { if (chain_on) chain_bars_left = -1; transport(1); }
+    ui.dirty = 1;
+}
+static void bd_set(int arg, int d)
+{
+    struct bb_game *g = &bbg;
+    if (arg == 0) bb_set_length(g, g->nb + d);
+    else if (arg == 1) bb_set_level(g, iclamp(g->level + d, 0, 2));
+    else if (arg == 2) bb_set_advanced(g, d > 0);
+    else g->play = (int8_t)(d > 0);
+    bbu.confirm = 0;
+}
+static void bd_hint_update(void)
+{
+    struct bb_game *g = &bbg;
+    if (g->screen == BB_VILLAGE) bb_hint(bb_track(bb_vbard(g)), g->vsel < 0 ? "pick at the village" : 0);
+    else if (g->screen == BB_BIOME && g->act == BB_INFO) bb_hint("New section", bb_str(bb_t_mood[bb_sec(g)->biome][bb_sec(g)->mood]));
+    else if (g->screen == BB_BIOME && g->act == BB_ENC && g->enc.step == 3)
+        bb_hint(bb_track(g->enc.bard), g->enc.tr < 0 ? "free change" : bb_str(bb_t_transfo[g->enc.bard][g->enc.tr]));
+}
+
+/* ------------------------------------------------------------------ entering, leaving --- */
+static void bd_before_path(char *o) { snprintf(o, 700, "%sbards_before.sbx", proj_dir); }
 static void bd_start(void)                       /* FILE > PLAY BEAT & BARDS */
 {
     char p[700];
     bd_before_path(p);
     proj_save(p);                                /* the project open now: back to it when you leave */
-    if (!bdu.code) { bdu.diff = 1; bdu.tempo = 1; bdu.sounds = 1; bdu.len = 6; bdu.enc = 0; }
-    bdu.code = (uint16_t)(getenv("SLOOPBOX_BD_CODE") ? atoi(getenv("SLOOPBOX_BD_CODE")) : SDL_GetTicks() * 7919u % 10000u);
+    if (!bbg.magic) {
+        bbg.rng = 0x9E3779B9u ^ (getenv("SLOOPBOX_BD_CODE") ? (uint32_t)atoi(getenv("SLOOPBOX_BD_CODE")) : SDL_GetTicks()) * 2654435761u;
+        bbg.nb = 3;
+        bb_new(&bbg);
+    } else if (bbg.screen != BB_PREP) { uint32_t r = bbg.rng; bb_new(&bbg); bbg.rng = r; }
+    bbu.seq = bbg.roll_seq;
+    bbu.arm = bbg.arm_seq;
+    bbu.cur = bbu.top = 0;
+    bbu.confirm = bbu.pose = 0;
+    bbu.msg = 0;
+    bd_hint[0] = 0;
     bdu.on = 1;
-    bdu.started = 0;
-    bdu.row = 0;
     bdu.menu = 0;
     bd_theme(1);
     ui.scr = SCR_DUNGEON;
     ui.menu = 0;
+    bd_build();
 }
-static void bd_quit(int keep)                    /* leave the game: keep the beat made, or back to the project before */
+static void bd_quit(int keep)                    /* leave the game: keep the song made, or back to the project before */
 {
     char p[700];
     if (playing()) transport(0);
@@ -504,7 +594,7 @@ static void bd_quit(int keep)                    /* leave the game: keep the bea
         toast("BACK TO YOUR PROJECT");
     } else {
         if (ntr == 0) { lock(); project_new(); unlock(); }
-        toast("THE DUNGEON'S BEAT IS YOURS");
+        toast("THE BARDS' SONG IS YOURS");
     }
     ui.scr = SCR_SEQ;
     ui.k = 0;
@@ -512,109 +602,53 @@ static void bd_quit(int keep)                    /* leave the game: keep the bea
 }
 
 /* ------------------------------------------------------------------ input --- */
-static const char *const BD_DIFF[3] = {"GENTLE", "NORMAL", "HARD"}, *const BD_ENC[3] = {"OFTEN", "RARE", "NONE"};
-enum { BP_ROOMS, BP_DIFF, BP_ENC, BP_TEMPO, BP_SOUNDS, BP_CODE, BP_GO, BP_LEAVE, BP_N };
 static void bd_menu_input(int b)
 {
-    static const int N = 4;                      /* RESUME, NEW DUNGEON, KEEP THIS BEAT, BACK TO MY PROJECT */
+    static const int N = 4;                      /* RESUME, NEW JOURNEY, KEEP THIS SONG, BACK TO MY PROJECT */
     if (b == B_UP || b == B_DOWN) bdu.menu_row = (uint8_t)((bdu.menu_row + (b == B_DOWN ? 1 : N - 1)) % N);
     else if (b == B_B) bdu.menu = 0;
     else if (b == B_A) {
         bdu.menu = 0;
-        if (bdu.menu_row == 1) { bdu.started = 0; bdu.row = 0; ui.scr = SCR_DUNGEON; }
+        if (bdu.menu_row == 1) { uint32_t r = bbg.rng; bb_new(&bbg); bbg.rng = r; bbu.seq = bbg.roll_seq; bbu.arm = bbg.arm_seq; bbu.cur = 0; bd_hint[0] = 0; ui.scr = SCR_DUNGEON; bd_build(); }
         else if (bdu.menu_row == 2) bd_quit(1);
         else if (bdu.menu_row == 3) bd_quit(0);
     }
 }
-static void bd_input(int b, int ev)              /* the DUNGEON page */
+static void bd_tick(void);
+static int bd_walking(void) { return bbg.screen == BB_BIOME && bbg.act == BB_NONE && !bbu.pose && !bb_hand_full(&bbg); }
+static void bd_input(int b, int ev)              /* the BARDS page */
 {
+    struct bb_game *g = &bbg;
     if (ev == EV_RELEASE) return;
     if (bdu.menu) { if (ev == EV_PRESS) bd_menu_input(b); return; }
-    if (b == B_B && ev == EV_PRESS) { bdu.menu = 1; bdu.menu_row = 0; return; }
-    if (!bdu.started) {                          /* the preparation */
-        int d = b == B_RIGHT ? 1 : b == B_LEFT ? -1 : 0;
-        if (b == B_UP || b == B_DOWN) bdu.row = (uint8_t)((bdu.row + (b == B_DOWN ? 1 : BP_N - 1)) % BP_N);
-        if (d) switch (bdu.row) {
-            case BP_ROOMS: bdu.len = bdu.len == 4 ? 6 : 4; break;
-            case BP_DIFF: bdu.diff = (uint8_t)iclamp(bdu.diff + d, 0, 2); break;
-            case BP_ENC: bdu.enc = (uint8_t)iclamp(bdu.enc + d, 0, 2); break;
-            case BP_TEMPO: bdu.tempo ^= 1; break;
-            case BP_SOUNDS: bdu.sounds ^= 1; break;
-            case BP_CODE: bdu.code = (uint16_t)((bdu.code + (held(B_A) ? 100 : held(B_X) ? 10 : 1) * d + 10000) % 10000); break;
-            default: break;
-            }
-        if (b == B_A && ev == EV_PRESS) {
-            if (bdu.row == BP_LEAVE) bd_quit(0);
-            else if (bdu.row == BP_GO) bd_descend();
-            else if (bdu.row != BP_CODE) bdu.row = BP_GO;   /* (A on a setting: to DESCEND) */
-        }
+    bd_tick();
+    if (b == B_B && ev == EV_PRESS) {
+        if (bbu.pose) { bbu.pose = 0; bd_build(); return; }
+        bdu.menu = 1; bdu.menu_row = 0;
         return;
     }
-    if (ev != EV_PRESS) return;
-    if (bdg.phase == BD_ROLLING) {
-        if (SDL_GetTicks() - bdu.roll_t < BD_ROLL_MS) return;
-        bdg.phase = BD_DECIDE;                   /* (the die has landed: the key reads it) */
+    if (bbu.seq != g->roll_seq) {                /* a D20 tumbling: nothing until it rests */
+        if (g->die_kind != 20 || SDL_GetTicks() - bbu.roll_t >= BB_ROLL_MS) bbu.seq = g->roll_seq;
+        else return;
+    }
+    bd_build();
+    if (bd_walking() && (b == B_UP || b == B_DOWN || b == B_LEFT || b == B_RIGHT)) {   /* the d-pad walks */
+        static const int8_t DIR[4] = {0, 2, 3, 1};
+        g->map.dir = DIR[b - B_UP];
+        lock(); bb_step(g, 1); unlock();
+        if (g->roll_seq != bbu.seq) { bbu.roll_t = SDL_GetTicks(); if (g->die_kind != 20) bbu.seq = g->roll_seq; }
+        bbu.cur = 0;
+        bbu.msg = 0;
+        bd_build();
+        bd_hint_update();
         return;
     }
-    if (bdg.phase == BD_END) {
-        if (b == B_A) { bdu.started = 0; bdu.row = 0; }
-        return;
-    }
-    switch (bdg.phase) {
-    case BD_DOOR:
-        if (b == B_LEFT || b == B_RIGHT) bdg.role_choice = (uint8_t)((bdg.role_choice + (b == B_RIGHT ? 1 : BD_ROLES - 1)) % BD_ROLES);
-        else if (b == B_X) { int r = bd_buy_shield(&bdg); bd_msg(r == -2 ? "YOU ALREADY HAVE A SHIELD" : r ? "NOT ENOUGH GOLD" : "SHIELD BOUGHT"); }
-        else if (b == B_Y) {
-            if (!bdg.current) bd_msg("PLAY AT LEAST ONE ROOM");
-            else if (!bd_can_exit(&bdg)) bd_msg("SEALED DOOR: ONE MORE ROOM");
-            else { bdg.rooms--; bdg.phase = BD_END; }
-        } else if (b == B_A) bd_throw();
-        break;
-    case BD_DECIDE:
-        if (b == B_X) {
-            unsigned cost = bd_reroll_cost(&bdg);
-            if (bdg.gold < cost) bd_msg("NOT ENOUGH GOLD TO REROLL");
-            else { bdg.gold = (uint8_t)(bdg.gold - cost); bdg.rerolls++; bd_throw(); }
-        } else if (b == B_A) {
-            bdu.msg = 0;
-            if (bdg.room[bdg.current].kind == BD_CRIT) {
-                bdg.phase = BD_CRIT_PICK;
-                bdu.crit_line = (uint8_t)find_line(&bdg, bdg.room[bdg.current].family, 15, 0);
-            } else { bd_accept(&bdg); bd_enter_room(); }
-        }
-        break;
-    case BD_CRIT_PICK:
-        if (b == B_LEFT || b == B_RIGHT || b == B_UP || b == B_DOWN) {
-            unsigned l = bdu.crit_line, n;
-            int fw = b == B_RIGHT || b == B_DOWN;
-            for (n = 0; n < 19; n++) { l = (l - 1 + (fw ? 1 : 18)) % 19 + 1; if (bd_crit_ok(&bdg, l)) break; }
-            if (n < 19) bdu.crit_line = (uint8_t)l;
-        } else if (b == B_A) { bd_crit_choose(&bdg, bdu.crit_line); bd_accept(&bdg); bd_enter_room(); }
-        break;
-    case BD_RESOLVED:
-    case BD_COMPOSE:
-        if (b == B_LEFT || b == B_RIGHT) bd_bless_step(&bdg, b == B_RIGHT ? 1 : -1);
-        else if (b == B_A && !bdu.visited) {     /* the first time: to the music, compose the room's track */
-            bdu.visited = 1;
-            if (bdu.trk[bdg.current] >= 0) ui.k = bdu.trk[bdg.current];
-            ui.scr = SCR_SEQ;
-        } else if (b == B_A && bd_track_empty(bdg.current) && !bdu.empty) {
-            bdu.empty = 1;
-            bd_msg("EMPTY TRACK: A AGAIN TO GO ON");
-        } else if (b == B_A) {
-            bdu.msg = 0; bdu.exit_t = 0; bdu.empty = 0; bdu.hint[0] = 0;
-            bd_finish_room(&bdg);
-        } else if (b == B_Y) {
-            if (!bd_can_exit(&bdg)) bd_msg("SEALED DOOR: ONE MORE ROOM");
-            else if (bdu.exit_t && SDL_GetTicks() - bdu.exit_t < 4000) {
-                bdu.exit_t = 0; bdu.msg = 0; bdu.hint[0] = 0;
-                bd_bless_leave(&bdg);
-                bdg.phase = BD_END;
-            } else { bdu.exit_t = SDL_GetTicks() | 1u; bd_msg("TRACK DONE? Y AGAIN: LEAVE THE DUNGEON"); }
-        }
-        break;
-    default: break;
-    }
+    int step = (b == B_DOWN || b == B_R2) ? 1 : (b == B_UP || b == B_L2) ? -1 : 0;
+    if (step && bbu.nopt) { bbu.cur = (uint8_t)iclamp((int)bbu.cur + step, 0, bbu.nopt - 1); bbu.msg = 0; }
+    if ((b == B_LEFT || b == B_RIGHT) && bbu.nopt && bbu.opt[bbu.cur].kind == BO_SET) bd_set(bbu.opt[bbu.cur].arg, b == B_RIGHT ? 1 : -1);
+    if (b == B_A && ev == EV_PRESS && bbu.nopt) bd_do(&bbu.opt[bbu.cur]);
+    bd_build();
+    bd_hint_update();
 }
 /* handle(): the game's own keys before SEGMENT's (1: taken) */
 static int bd_handle(int b, int ev)
@@ -624,7 +658,7 @@ static int bd_handle(int b, int ev)
         int i = 0;
         ui.sel_used = 1;
         while (i < 6 && BD_SCRS[i] != ui.scr) i++;
-        if (ntr == 0) { ui.scr = SCR_DUNGEON; bd_msg("NO TRACK YET: OPEN A DOOR"); return 1; }
+        if (ntr == 0) { ui.scr = SCR_DUNGEON; bbu.msg = "FATE FIRST: THE BARDS HAVE NO TRACK YET"; return 1; }
         i = (i % 6 + (b == B_RIGHT ? 1 : 5)) % 6;
         if (ui.scr == SCR_FX) { IN[0]->punch(-1); ui.fx_btn = -1; }
         ui.scr = BD_SCRS[i];
@@ -638,8 +672,7 @@ static int bd_handle(int b, int ev)
         return 1;
     }
     if (ui.scr == SCR_DUNGEON) {
-        if (b == B_SEL) return 0;
-        if (held(B_SEL)) return 0;
+        if (b == B_SEL || held(B_SEL)) return 0;
         if (b == B_START && ev == EV_PRESS && ntr > 0) return 0;   /* (play / stop as everywhere) */
         if ((b == B_L1 || b == B_R1) && ntr > 0 && !bdu.menu) return 0;
         bd_input(b, ev);
@@ -652,6 +685,7 @@ static int bd_handle(int b, int ev)
 /* ------------------------------------------------------------------ drawing --- */
 static void bd_header(void)
 {
+    char s[64];
     sb_noshadow = 1;
     fill(0, 0, SW, 28, BD_INK);
     fill(0, 27, SW, 1, BD_PAPER);
@@ -659,237 +693,325 @@ static void bd_header(void)
     bd_jt(6, 1, "Beat", BD_PAPER, 0);
     bd_jt(6 + bd_jw("Beat ", 0), 1, "&", BD_RED, 0);
     bd_jt(6 + bd_jw("Beat & ", 0), 1, "Bards", BD_PAPER, 0);
-    int x = 150;
+    int x = 146;
     for (int i = 0; i < 6; i++) {
         int w = (int)strlen(BD_SCR_NAME[i]) * FONT_S_W + 8, on = BD_SCRS[i] == ui.scr;
         if (on) fill(x, 4, w, 20, BD_PAPER);
         text_at(x + 4, 6, BD_SCR_NAME[i], on ? BD_INK : (ntr || !i ? BD_PAPER : BD_DIM), 0);
         x += w + 2;
     }
-    char s[64];
-    if (ui.scr != SCR_DUNGEON && bdu.hint[0]) {
-        snprintf(s, sizeof s, "%.24s", bdu.hint);
+    if (ui.scr != SCR_DUNGEON && bd_hint[0]) {
+        snprintf(s, sizeof s, "%.25s", bd_hint);
         text_at(SW - 8 - (int)strlen(s) * FONT_S_W, 6, s, BD_RED, 0);
-    } else if (bdu.started) {
-        snprintf(s, sizeof s, "GOLD %d/%d  %d BPM", bdg.gold, bd_purse(&bdg), g_get(G_BPM));
+    } else if (bbg.screen != BB_PREP) {
+        snprintf(s, sizeof s, "%d BPM %s %s  GOLD %d", bbg.tempo, bb_note(bbg.note), bbg.mode ? "MAJ" : "MIN", bbg.gold);
         text_at(SW - 8 - (int)strlen(s) * FONT_S_W, 6, s, BD_GOLD, 0);
     }
     sb_noshadow = 0;
 }
-static void bd_die(int cx, int cy, int R, int v, int spin, rgb_t c)   /* a D20 seen from above: a hexagon, its faces */
+/* The D20 (ui_bards.c's): an icosahedron turned and drawn each frame, faces dithered by their light; t 0..1024 the
+ * throw (falls, bounces, tumbles), then it rests on the face that carries the number. Integer maths. */
+static int32_t bd_sin(int32_t a)
 {
-    int px[6], py[6];
-    float a0 = spin * 0.37f;
-    for (int i = 0; i < 6; i++) {
-        float a = a0 + i * 1.0471976f;
-        px[i] = cx + (int)(R * cosf(a));
-        py[i] = cy + (int)(R * sinf(a));
-    }
-    int tx[3], ty[3];
-    for (int i = 0; i < 3; i++) {
-        float a = a0 + 0.5235988f + i * 2.0943951f;
-        tx[i] = cx + (int)(R * 0.55f * cosf(a));
-        ty[i] = cy + (int)(R * 0.55f * sinf(a));
-    }
-    col(BD_DARK);
-    for (int r = R - 1; r > 0; r -= 2) { (void)r; }
-    col(c);
-    for (int i = 0; i < 6; i++) {
-        SDL_RenderDrawLine(ren, px[i], py[i], px[(i + 1) % 6], py[(i + 1) % 6]);
-        SDL_RenderDrawLine(ren, px[i] + 1, py[i], px[(i + 1) % 6] + 1, py[(i + 1) % 6]);
-    }
-    for (int i = 0; i < 3; i++) {
-        SDL_RenderDrawLine(ren, tx[i], ty[i], tx[(i + 1) % 3], ty[(i + 1) % 3]);
-        SDL_RenderDrawLine(ren, tx[i], ty[i], px[(2 * i + 1) % 6], py[(2 * i + 1) % 6]);
-        SDL_RenderDrawLine(ren, tx[i], ty[i], px[(2 * i) % 6], py[(2 * i) % 6]);
-    }
-    char s[4];
-    snprintf(s, sizeof s, "%d", v);
-    bd_jc(cx + 1, cy - BD_J24_H / 2 - 1, s, c, 0);
+    int32_t x = a & 511, p = x * (512 - x), y = 16384 * p / (327680 - p);
+    return a & 512 ? -y : y;
 }
-static const char *bd_kind_name(unsigned k)
+static void bd_die(int32_t cx, int32_t cy, int32_t R, uint32_t t, uint32_t v, rgb_t c)
 {
-    return k == BD_CALM ? "CALM ROOM" : k == BD_CURSED ? "CURSED ROOM" : k == BD_CRIT ? "CRITICAL HIT" : k == BD_DISASTER ? "DISASTER" : "";
-}
-static void bd_status(int y)                     /* pressure, purse, shield */
-{
-    char s[64];
-    snprintf(s, sizeof s, "PRESSURE %d   GOLD %d/%d%s   ROOM %d/%d", bdg.pressure, bdg.gold, bd_purse(&bdg),
-             bdg.shield ? "   SHIELD" : "", bdg.current + 1, bd_limit(&bdg));
-    text_at(20, y, s, BD_DIM, 0);
-}
-static void bd_draw_prep(void)
-{
-    bd_pic(BDI_COVER, SW - 420 - 12, 40);
-    bd_frame(SW - 420 - 14, 38, 424, 319, BD_PAPER);
-    bd_jc(110, 40, "Beat", BD_PAPER, 1);
-    bd_jc(110, 84, "&", BD_RED, 1);
-    bd_jc(110, 124, "Bards", BD_PAPER, 1);
-    fill(16, 176, 190, 1, BD_PAPER);
-    text_c(110, 182, "A ROLE-PLAYING GAME", BD_PAPER, 0);
-    text_c(110, 198, "FOR BEATMAKERS", BD_PAPER, 0);
-    fill(16, 218, 190, 1, BD_PAPER);
-    static const char *const LAB[BP_N] = {"ROOMS", "DIFFICULTY", "ENCOUNTERS", "TEMPO", "SOUNDS", "CODE", "DESCEND", "LEAVE THE GAME"};
-    char v[24];
-    for (int i = 0; i < BP_N; i++) {
-        int y = 228 + i * 22, on = bdu.row == i;
-        switch (i) {
-        case BP_ROOMS: snprintf(v, sizeof v, "%d", bdu.len); break;
-        case BP_DIFF: snprintf(v, sizeof v, "%s", BD_DIFF[bdu.diff % 3]); break;
-        case BP_ENC: snprintf(v, sizeof v, "%s", BD_ENC[bdu.enc % 3]); break;
-        case BP_TEMPO: snprintf(v, sizeof v, "%s", bdu.tempo ? "IMPOSED" : "FREE"); break;
-        case BP_SOUNDS: snprintf(v, sizeof v, "%s", bdu.sounds ? "AUTO" : "YOURS"); break;
-        case BP_CODE: snprintf(v, sizeof v, "%04d", bdu.code); break;
-        default: v[0] = 0;
+    static const int8_t V[12][3] = {{0, 53, 85}, {53, 85, 0}, {85, 0, 53}, {0, 53, -85}, {53, -85, 0}, {85, 0, -53},
+                                    {0, -53, 85}, {-53, 85, 0}, {-85, 0, 53}, {0, -53, -85}, {-53, -85, 0}, {-85, 0, -53}};
+    static const uint8_t F[20][3] = {{0, 2, 1}, {0, 1, 7}, {0, 6, 2}, {0, 8, 6}, {0, 7, 8}, {1, 2, 5}, {1, 5, 3},
+                                     {1, 3, 7}, {2, 4, 5}, {2, 6, 4}, {3, 5, 9}, {3, 11, 7}, {3, 9, 11}, {4, 9, 5},
+                                     {4, 6, 10}, {4, 10, 9}, {6, 8, 10}, {7, 11, 8}, {8, 11, 10}, {9, 10, 11}};
+    static const int16_t RF[9] = {1246, -3311, 2064, 3103, -472, -2631, 2365, 2365, 2365};
+    static const uint8_t BAYER[4] = {0, 2, 3, 1};
+    static SDL_Point pon[24000], pof[24000];
+    int non = 0, nof = 0;
+    int32_t e = t >= 1024u ? 0 : 1024 - (int32_t)t, e2 = e * e >> 10, a = 3072 * e2 >> 10, b = 2560 * e2 >> 10;
+    int32_t sa = bd_sin(a), ca = bd_sin(a + 256), sb = bd_sin(b), cb = bd_sin(b + 256), T[9], M[9], P[12][3], i, k;
+    int32_t hop = bd_sin((int32_t)t * 3 / 2);
+    hop = ((hop < 0 ? -hop : hop) * e2 >> 10) * R >> 12;
+    cy -= hop;
+    T[0] = cb; T[1] = 0; T[2] = sb;
+    T[3] = sa * sb >> 12; T[4] = ca; T[5] = -(sa * cb >> 12);
+    T[6] = -(ca * sb >> 12); T[7] = sa; T[8] = ca * cb >> 12;
+    for (i = 0; i < 9; i++)
+        M[i] = (RF[i / 3 * 3] * T[i % 3] + RF[i / 3 * 3 + 1] * T[3 + i % 3] + RF[i / 3 * 3 + 2] * T[6 + i % 3]) >> 12;
+    for (i = 0; i < 12; i++) {
+        int32_t x = M[0] * V[i][0] + M[1] * V[i][1] + M[2] * V[i][2], y = M[3] * V[i][0] + M[4] * V[i][1] + M[5] * V[i][2];
+        int32_t z = (M[6] * V[i][0] + M[7] * V[i][1] + M[8] * V[i][2]) >> 12;
+        P[i][0] = cx + (int32_t)((int64_t)(x >> 6) * R * (640 + z) / 4096000);
+        P[i][1] = cy + (int32_t)((int64_t)(y >> 6) * R * (640 + z) / 4096000);
+        P[i][2] = z;
+    }
+    for (k = 0; k < 20; k++) {
+        const int32_t *A = P[F[k][0]], *B = P[F[k][1]], *C = P[F[k][2]];
+        int32_t area = (B[0] - A[0]) * (C[1] - A[1]) - (B[1] - A[1]) * (C[0] - A[0]), x, y, x0, x1, y0, y1, lv;
+        if (area <= 0) continue;
+        lv = (-35 * (A[0] + B[0] + C[0] - 3 * cx) * 100 / R - 60 * (A[1] + B[1] + C[1] - 3 * cy) * 100 / R +
+              72 * (A[2] + B[2] + C[2]) + 9000) / 6000;
+        lv = lv < 1 ? 1 : lv > 4 ? 4 : lv;
+        x0 = x1 = A[0]; y0 = y1 = A[1];
+        for (i = 0; i < 3; i++) {
+            const int32_t *Q = P[F[k][i]];
+            if (Q[0] < x0) x0 = Q[0];
+            if (Q[0] > x1) x1 = Q[0];
+            if (Q[1] < y0) y0 = Q[1];
+            if (Q[1] > y1) y1 = Q[1];
         }
-        if (on) fill(12, y - 2, 186, 20, BD_PAPER);
-        rgb_t c = on ? BD_INK : i >= BP_GO ? (i == BP_GO ? BD_GOLD : BD_DIM) : BD_PAPER;
-        text_at(18, y, LAB[i], c, 0);
-        if (v[0]) text_at(194 - (int)strlen(v) * FONT_S_W, y, v, on ? BD_INK : BD_GOLD, 0);
+        for (y = y0; y <= y1; y++)
+            for (x = x0; x <= x1; x++)
+                if ((B[0] - A[0]) * (y - A[1]) - (B[1] - A[1]) * (x - A[0]) >= 0 && (C[0] - B[0]) * (y - B[1]) - (C[1] - B[1]) * (x - B[0]) >= 0 &&
+                    (A[0] - C[0]) * (y - C[1]) - (A[1] - C[1]) * (x - C[0]) >= 0) {
+                    if (lv > BAYER[(x & 1) | (y & 1) << 1]) { if (non < 24000) pon[non++] = (SDL_Point){x, y}; }
+                    else if (nof < 24000) pof[nof++] = (SDL_Point){x, y};
+                }
     }
-    bd_wrap(SW - 432, 372, 420, 3, "One project, one dungeon. One track, one room. A D20 to decide the rule you compose it by.", BD_PAPER, 1);
-    bd_key(16, SH - 26, "A", "choose");
-    bd_key(120, SH - 26, "U/D", "row  L/R change (CODE: +X x10, +A x100)");
-    bd_key(SW - 90, SH - 26, "B", "menu");
-}
-static void bd_draw_door(void)
-{
-    int door = (int)((bdg.code + bdg.current * 3u) % BD_NDOORS);
-    bd_pic(BDI_DOOR_COULOIR + door, 24, 44);
-    bd_frame(22, 42, 188, 280, BD_PAPER);
-    char s[64];
-    snprintf(s, sizeof s, "Room %d", bdg.current + 1);
-    bd_jt(232, 38, s, BD_PAPER, 1);
-    bd_wrap(232, 92, 392, 5, bd_t_door(&bdg), BD_PAPER, 1);
-    text_at(232, 214, "WHAT ROLE FOR YOUR TRACK?", BD_GOLD, 0);
-    for (int i = 0; i < BD_ROLES; i++) {
-        int x = 232 + (i % 3) * 132, y = 234 + (i / 3) * 28, on = i == bdg.role_choice;
-        if (on) fill(x - 4, y - 3, 128, 24, BD_PAPER);
-        bd_bt(x, y, bd_t_role(&bdg, (unsigned)i), on ? BD_INK : BD_PAPER);
+    col(c); SDL_RenderDrawPoints(ren, pon, non);
+    col(BD_DEEP); SDL_RenderDrawPoints(ren, pof, nof);
+    for (k = 0; k < 20; k++) {
+        const int32_t *A = P[F[k][0]], *B = P[F[k][1]], *C = P[F[k][2]];
+        if ((B[0] - A[0]) * (C[1] - A[1]) - (B[1] - A[1]) * (C[0] - A[0]) <= 0) continue;
+        SDL_RenderDrawLine(ren, A[0], A[1], B[0], B[1]);
+        SDL_RenderDrawLine(ren, B[0], B[1], C[0], C[1]);
+        SDL_RenderDrawLine(ren, C[0], C[1], A[0], A[1]);
     }
-    snprintf(s, sizeof s, "table: %s", bd_t_table(&bdg, bd_role_family_of(bdg.role_choice)));
-    text_at(232, 318, s, BD_DIM, 0);
-    bd_status(340);
-    if (bdg.tempo_mode && !bdg.current) { snprintf(s, sizeof s, "TEMPO IMPOSED: %u BPM", bd_tempo_bpm(&bdg)); text_at(20, 356, s, BD_GOLD, 0); }
-    bd_key(16, SH - 26, "A", "throw the D20");
-    bd_key(180, SH - 26, "L/R", "role");
-    bd_key(290, SH - 26, "X", "shield (1 gold)");
-    bd_key(470, SH - 26, "Y", "leave");
-}
-static void bd_draw_roll(void)
-{
-    Uint32 t = SDL_GetTicks() - bdu.roll_t;
-    const struct bd_room *r = &bdg.room[bdg.current];
-    int tumbling = t < BD_TUMBLE_MS;
-    int v = tumbling ? (int)(1 + (t / 70 * 7) % 20) : r->nat;
-    int y = tumbling ? 160 + (int)(60.0f * fabsf(cosf(t * 0.006f)) * (1.0f - t / (float)BD_TUMBLE_MS)) - 30 : 160;
-    bd_jc(SW / 2, 50, "Fate", BD_PAPER, 1);
-    bd_die(SW / 2, y + 80, 80, v, tumbling ? (int)(t / 40) : 0, tumbling ? BD_PAPER : (r->nat == 20 ? BD_GOLD : r->nat == 1 ? BD_RED : BD_PAPER));
-    if (t >= BD_ROLL_MS) bdg.phase = BD_DECIDE;
-}
-static void bd_draw_rule(int x, int y, int w, unsigned family, unsigned line, rgb_t c)
-{
-    char s[64];
-    snprintf(s, sizeof s, "%s", bd_t_rule(&bdg, family, line));
-    bd_jt(x, y, s, c, 0);
-    bd_wrap(x, y + 32, w, 5, bd_t_rule_text(&bdg, family, line), BD_PAPER, 1);
-}
-static void bd_draw_decide(void)
-{
-    const struct bd_room *r = &bdg.room[bdg.current];
-    char s[96];
-    bd_frame(20, 44, 150, 170, BD_PAPER);
-    text_c(95, 52, "FATE", BD_DIM, 0);
-    bd_die(95, 136, 54, r->nat, 0, r->nat == 20 ? BD_GOLD : r->nat == 1 ? BD_RED : BD_PAPER);
-    snprintf(s, sizeof s, "%d %+d = %d", r->nat, r->mod - r->nat, r->mod);
-    text_c(95, 194, r->kind == BD_CRIT || r->kind == BD_DISASTER ? "" : s, BD_DIM, 0);
-    rgb_t kc = r->kind == BD_CURSED || r->kind == BD_DISASTER ? BD_RED : r->kind == BD_CRIT ? BD_GOLD : BD_PAPER;
-    bd_frame(190, 44, 432, 200, BD_PAPER);
-    snprintf(s, sizeof s, "%s  -  %s  -  %s", bd_kind_name(r->kind), bd_t_role(&bdg, r->role), bd_t_table(&bdg, r->family));
-    text_at(204, 52, s, kc, 0);
-    if (r->kind == BD_CRIT) bd_wrap(204, 80, 404, 6, "A natural 20! Take any rule of your table, or a free room with no constraint. +1 gold.", BD_GOLD, 1);
-    else bd_draw_rule(204, 74, 404, r->family, r->line, kc);
-    bd_frame(190, 256, 432, 96, BD_DIM);
-    bd_wrap(204, 266, 404, 4, bd_t_room(&bdg), BD_DIM, 0);
-    if (r->kind == BD_CURSED || r->kind == BD_DISASTER) text_at(20, 230, "A CURSE WILL STRIKE", BD_RED, 0);
-    bd_status(370);
-    snprintf(s, sizeof s, "reroll (%u gold)", bd_reroll_cost(&bdg));
-    bd_key(16, SH - 26, "A", r->kind == BD_CRIT ? "pick your rule" : "accept: enter the room");
-    bd_key(300, SH - 26, "X", s);
-}
-static void bd_draw_crit(void)
-{
-    const struct bd_room *r = &bdg.room[bdg.current];
-    char s[48];
-    bd_jc(SW / 2, 40, "Critical hit", BD_GOLD, 1);
-    snprintf(s, sizeof s, "Rule %d of the %s table", bdu.crit_line, bd_t_table(&bdg, r->family));
-    text_c(SW / 2, 96, s, BD_DIM, 0);
-    bd_frame(60, 124, 520, 220, BD_GOLD);
-    bd_draw_rule(80, 136, 480, r->family, bdu.crit_line, BD_GOLD);
-    bd_key(16, SH - 26, "A", "take this rule");
-    bd_key(220, SH - 26, "L/R", "another free rule");
-}
-static void bd_draw_room(void)
-{
-    const struct bd_room *r = &bdg.room[bdg.current];
-    char s[96];
-    rgb_t kc = r->kind == BD_CURSED || r->kind == BD_DISASTER ? BD_RED : r->kind == BD_CRIT ? BD_GOLD : BD_PAPER;
-    snprintf(s, sizeof s, "Room %d", bdg.current + 1);
-    bd_jt(20, 36, s, BD_PAPER, 1);
-    snprintf(s, sizeof s, "TRACK %d  -  %s  -  %s", bdu.trk[bdg.current] + 1, bd_t_role(&bdg, r->role), bd_kind_name(r->kind));
-    text_at(20, 88, s, kc, 0);
-    bd_frame(20, 112, 380, 170, BD_PAPER);
-    bd_draw_rule(34, 122, 352, r->family, r->line, kc);
-    int y = 296;
-    if (r->curse && r->curse != BD_C_SURSIS) {
-        snprintf(s, sizeof s, "%s", bd_t_curse(&bdg, r->curse));
-        bd_bt(20, y, s, BD_RED);
-        y += 24;
-        if (r->curse == BD_C_BLOCKED) { text_at(20, y, "Your shield took the curse.", BD_PAPER, 0); y += 18; }
-        else if (r->target == BD_TARGET_DUNGEON) { text_at(20, y, "A door seals: one more room before you may leave.", BD_PAPER, 0); y += 18; }
-    } else if (r->curse == BD_C_SURSIS) { bd_bt(20, y, "Reprieve: the curse spares you (+1 gold)", BD_GOLD); y += 24; }
-    for (int i = 0; i < 2; i++) if (bdu.note[i][0]) { text_at(20, y, bdu.note[i], i ? BD_DIM : BD_PAPER, 0); y += 18; }
-    if (r->creature) {
-        bd_pic(BDI_CREA0 + (r->creature - 1) % 6, 470, 112);
-        bd_frame(468, 110, 114, 114, BD_PAPER);
-        bd_wrap(420, 232, 210, 2, bd_t_creature(&bdg, r->creature), BD_PAPER, 1);
-        bd_wrap(420, 280, 210, 2, bd_t_creature_level(&bdg, r->creature, r->force), BD_DIM, 0);
-    } else if (bd_blessed_here(&bdg)) {
-        bd_pic(BDI_FOUNTAIN, 440, 96);
-        bd_jc(524, 270, "Blessing", BD_GOLD, 0);
-        if (bdg.bless_pick) snprintf(s, sizeof s, "rework track %d freely", bdg.bless_pick);
-        else snprintf(s, sizeof s, "L/R: which track to rework");
-        text_c(524, 300, s, BD_GOLD, 0);
+    if (t >= 1024u && v) {
+        char n[4];
+        snprintf(n, sizeof n, "%u", (unsigned)v);
+        int w = bd_jw(n, R > 40), h = R > 40 ? BD_J40_H : BD_J24_H;
+        fill(cx - w / 2 - 4, cy - h / 2 + 2, w + 8, h - 6, c);
+        bd_jt(cx - w / 2, cy - h / 2 - 2, n, BD_DEEP, R > 40);
     }
-    bd_status(SH - 52);
-    bd_key(16, SH - 26, "A", !bdu.visited ? "compose the track" : "next door");
-    bd_key(260, SH - 26, "Y", "leave the dungeon");
-    bd_key(SW - 90, SH - 26, "B", "menu");
 }
-static void bd_draw_end(void)
+static void bd_art(int x, int y, int k) { bd_frame(x - 3, y - 3, BD_PICS[k].w + 6, BD_PICS[k].h + 6, BD_DIM); bd_pic(k, x, y); }
+/* text at the right of an engraving (x 250 .. 624); -> y below it */
+static int bd_side(int y, int lines, const char *s, rgb_t c) { return y + 22 * bd_wrap(250, y, 374, lines, s, c, 1); }
+static int bd_side_s(int y, int lines, const char *s, rgb_t c) { return y + 16 * bd_wrap(250, y, 374, lines, s, c, 0); }
+static void bd_up(char *b) { for (; *b; b++) if (*b >= 'a' && *b <= 'z') *b = (char)(*b - 32); }
+/* the small map: 7 x 6 squares of 30 px; a square known (visited, or next to one) drawn with its ways */
+static void bd_map(int x0, int y0)
 {
-    char s[64];
-    bd_pic(BDI_SORTIE, 20, 60);
-    bd_frame(18, 58, 196, 292, BD_PAPER);
-    bd_jc(SW / 2 + 100, 40, "You survived.", BD_PAPER, 1);
-    static const char *const L[4] = {"ROOMS", "CURSES", "CRITICAL HITS", "GOLD LEFT"};
-    int v[4] = {bdg.rooms, bdg.curses_taken, bdg.crits, bdg.gold};
-    for (int i = 0; i < 4; i++) {
-        int x = 250 + (i % 2) * 190, y = 110 + (i / 2) * 70;
-        text_at(x, y, L[i], BD_DIM, 0);
-        snprintf(s, sizeof s, "%d", v[i]);
-        bd_jt(x, y + 16, s, BD_GOLD, 1);
+    static const char PL[5] = {0, '!', '$', '+', '?'};
+    const struct bb_map *m = &bbg.map;
+    for (int k = 0; k < BB_CELLS; k++) {
+        int x = x0 + (k % BB_MW) * 30, y = y0 + (k / BB_MW) * 30;
+        char s[2] = {0, 0};
+        if (!bb_known(&bbg, k)) continue;
+        if (bb_seen(m, k)) fill(x + 5, y + 5, 20, 20, (rgb_t){92, 80, 62});
+        else bd_frame(x + 7, y + 7, 16, 16, BD_DARK), fill(x + 5, y + 5, 20, 1, BD_DIM), fill(x + 5, y + 24, 20, 1, BD_DIM), fill(x + 5, y + 5, 1, 20, BD_DIM), fill(x + 24, y + 5, 1, 20, BD_DIM);
+        for (int d = 0; d < 4; d++)
+            if (m->ways[k] >> d & 1)
+                fill(x + (d == 1 ? 25 : d == 3 ? 0 : 12), y + (d == 0 ? 0 : d == 2 ? 25 : 12), d & 1 ? 5 : 6, d & 1 ? 6 : 5, BD_DIM);
+        int p = m->found[k] ? m->found[k] : (m->all || bb_seen(m, k)) ? 0 : m->place[k];
+        if (k == m->out) s[0] = '^';
+        else if (m->found[k] || m->place[k]) s[0] = PL[m->found[k] ? m->found[k] : m->place[k]];
+        if (s[0] && k != m->pos) bd_bc(x + 15, y + 3, s, m->found[k] && !p ? BD_DIM : BD_RED);
+        if (k == m->pos) {                       /* you: a mark pointing the way you face */
+            int cx = x + 15, cy = y + 15;
+            for (int i = 0; i < 8; i++) {
+                int w = i;
+                if (m->dir == 0) fill(cx - w, cy - 5 + i, 2 * w + 1, 1, BD_PAPER);
+                else if (m->dir == 2) fill(cx - w, cy + 5 - i, 2 * w + 1, 1, BD_PAPER);
+                else if (m->dir == 1) fill(cx + 5 - i, cy - w, 1, 2 * w + 1, BD_PAPER);
+                else fill(cx - 5 + i, cy - w, 1, 2 * w + 1, BD_PAPER);
+            }
+        }
     }
-    if (bdg.blessed) text_at(250, 250, "BLESSED", BD_GOLD, 0);
-    bd_wrap(250, 276, 370, 4, bd_t_end(&bdg), BD_PAPER, 1);
-    snprintf(s, sizeof s, "DUNGEON CODE %04d", bdg.code);
-    text_at(250, 370, s, BD_DIM, 0);
-    bd_key(16, SH - 26, "A", "a new dungeon");
-    bd_key(220, SH - 26, "B", "menu: keep this beat / back to your project");
+}
+static uint32_t bb_roll_now;
+/* the body of each screen (ui_bards.c's bb_body, at 640 x 480); -> the y where the list starts */
+static int bd_body(char *b)
+{
+    const struct bb_game *g = &bbg;
+    const struct bb_enc *e = &g->enc;
+    const struct bb_section *x = g->nsec ? &g->sec[g->nsec - 1] : 0;
+    int y, i;
+    if (bbu.seq != g->roll_seq && g->die_kind == 20) {   /* a D20 thrown: it tumbles, then rests a moment */
+        bd_die(SW / 2, 230, 110, bb_roll_now * 1024u / BB_TUMBLE_MS, (uint32_t)g->die, BD_PAPER);
+        return 480;
+    }
+    switch (g->screen) {
+    case BB_PREP:
+        bd_art(16, 44, BDI_VILLAGE);
+        bd_jt(250, 36, "Beat", BD_PAPER, 1);
+        bd_jt(250 + bd_jw("Beat ", 1), 36, "&", BD_RED, 1);
+        bd_jt(250 + bd_jw("Beat & ", 1), 36, "Bards", BD_PAPER, 1);
+        bd_side(96, 3, g->play ? "Four bards, four tracks. Dice decide, the game writes." : "Four bards, four tracks. Dice decide, you compose.", BD_DIM);
+        bd_side_s(170, 4, "A journey: fate gives the tempo, the key and the chords; the village, a loop; each biome a new section; the tavern, the song.", BD_DIM);
+        return 280;
+    case BB_DESTINY:
+        bd_jc(SW / 2, 34, "Fate has spoken", BD_PAPER, 1);
+        b[0] = 0; bb_catn(b, g->tempo); bb_cat(b, " BPM - "); bb_cat(b, bb_note(g->note)); bb_cat(b, g->mode ? " major" : " minor");
+        bd_bc(SW / 2, 84, b, BD_PAPER);
+        b[0] = 0; bb_chords(b, 0);
+        bd_bc(SW / 2, 108, b, BD_RED);
+        for (i = 0; i < 4; i++) {
+            int xx = 16 + i * 156;
+            bd_frame(xx + 15, 138, 126, 126, BD_DIM);
+            bd_pic(BDI_PORT0 + i, xx + 18, 141);
+            bd_bc(xx + 78, 270, bb_str(bb_t_bard[i]), BD_PAPER);
+            text_c(xx + 78, 294, bb_track(i), BD_DIM, 0);
+            b[0] = 0;
+            if (i < g->revealed || g->revealed >= 4) { bb_cat(b, bb_str(bb_t_stat[i])); bb_cat(b, " "); bb_catn(b, g->stats[i]); }
+            else bb_cat(b, "...");
+            bd_bc(xx + 78, 312, b, BD_RED);
+            if (i < g->revealed || g->revealed >= 4) bd_wrap(xx + 4, 338, 148, 3, bb_str(bb_t_trait[g->traits[i]][0]), BD_DIM, 0);
+        }
+        return 396;
+    case BB_VILLAGE: {
+        int bd = bb_vbard(g), c = g->vsel >= 0 ? bb_village_choice(g, bd, g->vsel) : -1;
+        b[0] = 0; bb_cat(b, "THE VILLAGE - "); bb_catn(b, g->vi + 1); bb_cat(b, " OF 4 - 2 BARS");
+        text_at(16, 36, b, BD_DIM, 0);
+        bd_frame(13, 57, 126, 126, BD_DIM);
+        bd_pic(BDI_PORT0 + bd, 16, 60);
+        bd_jt(156, 54, bb_str(bb_t_bard[bd]), BD_PAPER, 1);
+        b[0] = 0; bb_cat(b, bb_track(bd)); bb_cat(b, " - "); bb_cat(b, bb_str(bb_t_trait[g->traits[bd]][0]));
+        bd_wrap(156, 104, 468, 3, b, BD_DIM, 0);
+        bd_wrap(16, 196, 608, 3, c < 0 ? (g->play ? "Pick a scroll: the game writes it (START to listen). The recipe or free: yours." : "Pick one, read it, compose it on the SEQ page (SELECT + right), then come back.") :
+                c == BB_RECIPE ? bb_str(bb_t_recipe[bd]) : c == BB_FREE ? "Compose what you want, in the key." : bb_str(bb_t_scroll[bd][c][1]), BD_PAPER, 1);
+        return 270;
+    }
+    case BB_PASSAGE:
+        b[0] = 0; bb_cat(b, "BIOME "); bb_catn(b, g->nsec + 1); bb_cat(b, " OF "); bb_catn(b, g->nb);
+        text_at(16, 36, b, BD_DIM, 0);
+        text_r(624, 36, "TWO ROADS", BD_DIM, 0);
+        for (i = 0; i < 2; i++) {
+            bd_art(80 + i * 264, 60, BDI_BIOME0 + g->pass_biome[i]);
+            bd_bc(188 + i * 264, 284, bb_str(bb_t_biome[g->pass_biome[i]]), BD_RED);
+        }
+        return 316;
+    case BB_TAVERN: {
+        int so = bb_soloist(g);
+        bd_art(16, 44, BDI_TAVERN);
+        bd_jt(250, 36, "Tavern", BD_PAPER, 1);
+        y = bd_side(92, 4, g->play ? "The song is on the chain: START plays it from the village." : "Each section 4 times, in order, then the refrain.", BD_PAPER);
+        b[0] = 0; bb_cat(b, "Solo: "); bb_cat(b, bb_str(bb_t_bard[so])); bb_cat(b, ", free, a bit louder.");
+        bd_side(y + 6, 3, b, BD_DIM);
+        return 280;
+    }
+    default: break;
+    }
+    /* a biome */
+    b[0] = 0; bb_cat(b, bb_str(bb_t_biome[x->biome])); bb_cat(b, " - "); bb_cat(b, bb_str(bb_t_mood[x->biome][x->mood]));
+    if (x->role >= 0) { bb_cat(b, " - "); bb_cat(b, bb_str(bb_t_role[x->role][0])); }
+    bd_up(b);
+    text_at(16, 34, b, BD_DIM, 0);
+    switch (g->act) {
+    case BB_INFO:
+        bd_art(16, 56, BDI_BIOME0 + x->biome);
+        b[0] = 0; bb_cat(b, "Section "); bb_catn(b, g->nsec + 1);
+        bd_jt(250, 50, b, BD_PAPER, 1);
+        y = bd_side(104, 3, g->play ? (x->theme ? "The village loop copied, the mood on:" : "The last section copied, the mood on:") :
+                               x->theme ? "Copy the village loop, add the mood:" : "Copy the last section, add the mood:", BD_PAPER);
+        bd_side(y + 4, 4, bb_str(bb_t_mood_fx[x->biome][x->mood]), BD_RED);
+        b[0] = 0; bb_cat(b, x->theme ? "Back to the theme: " : "D4 = "); if (!x->theme) { bb_catn(b, x->nacc); bb_cat(b, ": "); }
+        bb_chords(b, x);
+        if (x->role >= 0) bb_cat(b, " - role on the way out");
+        bd_bt(16, 286, b, BD_PAPER);
+        return 318;
+    case BB_ENC:
+        if (e->step == 0) {
+            b[0] = 0; bb_cat(b, "ENCOUNTER - "); bb_cat(b, bb_str(bb_t_type[e->type]));
+            bd_up(b);
+            bd_art(16, 56, BDI_ENC0_0 + x->biome * BB_ENCS + e->idx);
+            text_at(250, 54, b + 12, BD_RED, 0);
+            y = bd_side(76, 5, bb_str(bb_t_enc[x->biome][e->idx]), BD_PAPER);
+            if (e->bard >= 0) {
+                int nat = e->bard == bb_natural[e->type];
+                b[0] = 0; bb_cat(b, bb_str(bb_t_bard[e->bard])); bb_cat(b, ": "); bb_cat(b, bb_str(bb_t_stat[e->bard])); bb_cat(b, " ");
+                bb_catn(b, g->stats[e->bard]); bb_cat(b, nat ? ", +2 terrain" : !g->leads[e->bard] ? ", +2 first fight" : "");
+                bd_side_s(y + 6, 3, b, BD_DIM);
+            } else bd_side_s(y + 6, 3, "Who leads? Each bard is a track.", BD_DIM);
+            return 288;
+        }
+        if (e->step == 1) {
+            rgb_t col_ = e->crit ? BD_GOLD : e->ok ? BD_PAPER : BD_RED;
+            bd_die(80, 110, 54, 1024u, (uint32_t)e->nat, col_);
+            bd_jt(160, 50, e->crit ? "Critical hit" : e->saved ? "Saved" : e->ok ? "Success" : "Failed", col_, 1);
+            b[0] = 0; bb_catn(b, e->total); bb_cat(b, " (needs 12)");
+            if (e->m_sac) { bb_cat(b, ", +"); bb_catn(b, e->m_sac); bb_cat(b, " cards"); }
+            bd_bt(160, 104, b, BD_PAPER);
+            b[0] = 0; bb_cat(b, "die "); bb_catn(b, e->nat); bb_cat(b, ", strength "); bb_catn(b, e->m_stat);
+            if (e->m_appr) bb_cat(b, ", terrain +2");
+            if (e->m_first) bb_cat(b, ", first fight +2");
+            if (e->m_help) bb_cat(b, ", help +2");
+            if (e->m_card) bb_cat(b, ", card +2");
+            if (e->m_event) { bb_cat(b, ", event "); bb_catn(b, e->m_event); }
+            text_at(160, 132, b, BD_DIM, 0);
+            bd_wrap(160, 158, 464, 3, e->prime == BB_PRIME_ASK ? "Your reward first: two gold or a card." :
+                    e->crit ? "+3 gold and a card. Do what you want on the track." : e->saved ? "No reward. Pick a change." :
+                    e->ok ? "Pick a change for the track." : g->ncards ? "Fate picks the change, or sacrifice cards." : "Fate picks the change.", BD_DIM, 1);
+            return 236;
+        }
+        if (e->step == 2) {
+            bd_jt(16, 48, "Which dose?", BD_PAPER, 1);
+            bd_wrap(16, 104, 608, 2, bb_str(bb_t_transfo[e->bard][e->tr]), BD_RED, 1);
+            bd_wrap(16, 152, 608, 2, bb_str(bb_t_image[e->bard][e->tr]), BD_DIM, 0);
+            return 200;
+        }
+        bd_jt(16, 48, g->play ? (bbu.gbok & 1 ? "Written" : e->tr < 0 ? "Your idea" : "By hand") : "Your turn", BD_PAPER, 1);
+        if (g->play && bbu.gbok) text_r(624, 60, "START: LISTEN, KEEP OR UNDO", BD_DIM, 0);
+        b[0] = 0; bb_cat(b, bb_track(e->bard)); bb_cat(b, ": ");
+        bb_cat(b, e->tr < 0 ? "a free change, as much as you want." : bb_str(bb_t_transfo[e->bard][e->tr]));
+        y = 104 + 22 * bd_wrap(16, 104, 608, 2, b, BD_PAPER, 1);
+        if (e->dose >= 0) { b[0] = 0; bb_cat(b, bb_str(bb_t_dose[e->dose][0])); bb_cat(b, ": "); bb_cat(b, bb_str(bb_t_dose[e->dose][1])); y += 16 * bd_wrap(16, y + 4, 608, 2, b, BD_DIM, 0) + 4; }
+        if (e->card >= 0) { b[0] = 0; bb_cat(b, g->play && (bbu.gbok & 2) ? "+ written, the card: " : "+ the card: "); bb_cat(b, bb_str(bb_t_card[e->card][1])); y += 16 * bd_wrap(16, y + 4, 608, 3, b, BD_RED, 0) + 4; }
+        if (e->help >= 0) { b[0] = 0; bb_cat(b, bb_str(bb_t_bard[e->help])); bb_cat(b, " answers a little on the "); bb_cat(b, bb_track(e->help)); bd_wrap(16, y + 4, 608, 2, b, BD_DIM, 0); }
+        return 300;
+    case BB_MERCHANT:
+        bd_art(16, 56, BDI_MERCHANT);
+        bd_jt(250, 50, "The merchant", BD_PAPER, 1);
+        if (bbu.cur < bbu.nopt && bbu.opt[bbu.cur].kind == BO_BUY) bd_side(104, 7, bb_str(bb_t_card[g->offer[bbu.opt[bbu.cur].arg]][1]), BD_DIM);
+        else bd_side(104, 7, "Weapons and harmony 4 gold, second chance 5, the others 3.", BD_DIM);
+        return 288;
+    case BB_EVENT: case BB_EVRESULT: {
+        static const char *const OUT[14] = {"", "The bridge holds. +2 on the next roll.", "A plank gives way. -1 gold.", "You go around. Nothing happens.",
+            "You rest. +2 on the next roll.", "You play for the travellers. +1 gold.", "The water is good: a card!", "The water goes to your head. -2 on the next roll.",
+            "You go on your way.", "The statue smiles: a Second chance card.", "Nothing happens. -1 gold.", "You greet the statue and go on.",
+            "He shows you the whole biome.", "You show him the road. +1 gold."};
+        bd_art(16, 56, BDI_EVENT0 + g->event);
+        y = bd_side(54, 4, bb_str(bb_t_event[g->event][0]), BD_PAPER);
+        if (g->act == BB_EVENT) { bd_side(y + 6, 5, bb_str(bb_t_event[g->event][1 + (bbu.cur & 1)]), BD_DIM); return 288; }
+        b[0] = 0;
+        if (g->evroll) { bb_cat(b, "D20 = "); bb_catn(b, g->evroll); bb_cat(b, ". "); }
+        bb_cat(b, OUT[g->evout % 14]);
+        y = bd_side(y + 6, 4, b, BD_RED);
+        if (g->gain_card >= 0) bd_side(y, 2, bb_str(bb_t_card[g->gain_card][0]), BD_PAPER);
+        return 288;
+    }
+    case BB_CHEST:
+        bd_art(16, 56, BDI_CHEST);
+        bd_jt(250, 50, "A chest!", BD_PAPER, 1);
+        b[0] = 0; bb_cat(b, "D20 = "); bb_catn(b, g->chest_roll); bb_cat(b, g->gain_gold ? ": 2 gold." : ": a card, ");
+        if (!g->gain_gold) bb_cat(b, bb_str(bb_t_card[g->gain_card][0]));
+        bd_side(104, 6, b, BD_RED);
+        return 288;
+    case BB_BREAK:
+        bd_jt(16, 48, "The break", BD_PAPER, 1);
+        bd_wrap(16, 104, 608, 3, g->play ? "Listen to the section. Which track do you mute? In the song it rests here." : "Listen to the section. Which track do you mute? It comes back next biome.", BD_DIM, 1);
+        return 200;
+    case BB_ROLE:
+        bd_jt(16, 48, bb_str(bb_t_role[x->role][0]), BD_PAPER, 1);
+        y = 104 + 22 * bd_wrap(16, 104, 608, 4, bb_str(bb_t_role[x->role][1]), BD_DIM, 1);
+        if (g->play) bd_wrap(16, y + 6, 608, 2, bbu.gbok && x->role == BB_ROLE_PEAK ? "Written on the drums. START to listen." : "Do it by hand, listen, then go on.", BD_PAPER, 1);
+        return 280;
+    default: break;
+    }
+    /* walking: the map, what is here, the bag */
+    bd_frame(13, 55, 216, 186, BD_DARK);
+    bd_map(16, 58);
+    b[0] = 0; bb_cat(b, "BAG "); bb_catn(b, g->ncards); bb_cat(b, "/7");
+    text_at(250, 56, b, bb_hand_full(g) ? BD_RED : BD_DIM, 0);
+    if (bbu.cur < bbu.nopt && (bbu.opt[bbu.cur].kind == BO_BAG || bbu.opt[bbu.cur].kind == BO_DISCARD))
+        bd_side(80, 7, bb_str(bb_t_card[g->cards[bbu.opt[bbu.cur].arg]][1]), BD_PAPER);
+    else bd_side(80, 7, bb_hand_full(g) ? "8 cards: throw one away." : bbu.pose ? "On which track?" :
+            g->map.pos == g->map.out ? "The exit." : "D-pad: walk. ! encounter  $ merchant  + chest  ? event  ^ exit.", bb_hand_full(g) ? BD_RED : BD_DIM);
+    return 256;
 }
 static void bd_draw_menu(void)
 {
-    static const char *const M[4] = {"RESUME", "A NEW DUNGEON", "LEAVE: KEEP THIS BEAT", "LEAVE: BACK TO MY PROJECT"};
+    static const char *const M[4] = {"RESUME", "A NEW JOURNEY", "LEAVE: KEEP THIS SONG", "LEAVE: BACK TO MY PROJECT"};
     fill(150, 130, 340, 200, BD_INK);
     bd_frame(150, 130, 340, 200, BD_PAPER);
     bd_jc(SW / 2, 136, "Pause", BD_PAPER, 0);
@@ -899,22 +1021,99 @@ static void bd_draw_menu(void)
         bd_bc(SW / 2, y, M[i], on ? BD_INK : i >= 2 ? BD_GOLD : BD_PAPER);
     }
 }
-static void bd_page(void)                        /* the DUNGEON page */
+static void bd_tick(void)                        /* the destiny: the next bard's D6, every BB_REVEAL_MS */
 {
-    if (!bdu.started) bd_draw_prep();
-    else switch (bdg.phase) {
-        case BD_DOOR: bd_draw_door(); break;
-        case BD_ROLLING: bd_draw_roll(); break;
-        case BD_DECIDE: bd_draw_decide(); break;
-        case BD_CRIT_PICK: bd_draw_crit(); break;
-        case BD_RESOLVED: case BD_COMPOSE: bd_draw_room(); break;
-        case BD_END: bd_draw_end(); break;
-        default: break;
-        }
-    if (bdu.msg && SDL_GetTicks() - bdu.msg_t < 2500) {
-        int w = (int)strlen(bdu.msg) * FONT_S_W + 24;
-        fill(SW / 2 - w / 2, SH - 62, w, 24, BD_RED);
-        text_c(SW / 2, SH - 58, bdu.msg, BD_PAPER, 0);
+    while (bbg.screen == BB_DESTINY && bbg.revealed < 4 && SDL_GetTicks() - bbu.reveal_t >= BB_REVEAL_MS) {
+        bb_reveal(&bbg);
+        bbu.reveal_t += BB_REVEAL_MS;
+        bbu.seq = bbg.roll_seq;
+        bd_build();
     }
+}
+static void bd_page(void)                        /* the BARDS page */
+{
+    char b[96];
+    bd_tick();
+    if (bbu.seq != bbg.roll_seq) {
+        bb_roll_now = SDL_GetTicks() - bbu.roll_t;
+        if (bbg.die_kind != 20 || bb_roll_now >= BB_ROLL_MS) { bbu.seq = bbg.roll_seq; bd_build(); }
+    }
+    int y0 = bd_body(b);
+    if (y0 < 470) {
+        int rows = (436 - y0) / 26;
+        if (rows < 1) rows = 1;
+        if (bbu.cur < bbu.top) bbu.top = bbu.cur;
+        if (bbu.cur >= bbu.top + rows) bbu.top = (uint8_t)(bbu.cur - rows + 1);
+        fill(12, y0 - 6, 616, 1, BD_DARK);
+        for (int i = 0; i < rows && bbu.top + i < bbu.nopt; i++) {
+            int y = y0 + i * 26, sel = bbu.top + i == bbu.cur;
+            bd_label(b, &bbu.opt[bbu.top + i]);
+            if ((int)strlen(b) > 50) { b[47] = '.'; b[48] = '.'; b[49] = '.'; b[50] = 0; }
+            if (sel) fill(12, y - 2, 616, 25, BD_PAPER);
+            bd_bt(22, y, b, sel ? BD_INK : BD_PAPER);
+            if (sel && bbu.opt[bbu.top + i].kind == BO_SET) text_r(620, y + 4, "< >", BD_INK, 0);
+        }
+        if (bbu.top + rows < bbu.nopt) text_r(624, y0 + (rows - 1) * 26 + 4, "v", BD_RED, 0);
+    }
+    fill(12, SH - 30, 616, 1, BD_DIM);
+    if (bbu.msg) text_at(16, SH - 24, bbu.msg, BD_RED, 0);
+    else text_at(16, SH - 24, bd_walking() ? "D-PAD walk   L2/R2 choose   A ok   B menu   SELECT+R music" :
+                 "U/D choose   A ok   B menu   SELECT+R the music   START play", BD_DIM, 0);
     if (bdu.menu) bd_draw_menu();
+}
+
+/* ------------------------------------------------------------------ test: a player that plays on its own --- */
+static int bd_auto_rng(int n) { static uint32_t r = 12345; r = r * 1103515245u + 12345u; return (int)((r >> 16) % (uint32_t)n); }
+static void bd_auto_walk(void)                   /* towards the nearest place not found yet, else the exit */
+{
+    const struct bb_map *m = &bbg.map;
+    int prev[BB_CELLS], q[BB_CELLS], h = 0, t = 0, goal = -1;
+    for (int k = 0; k < BB_CELLS; k++) prev[k] = -2;
+    prev[m->pos] = -1; q[t++] = m->pos;
+    while (h < t) {
+        int k = q[h++];
+        if (k != m->pos && (m->place[k] || (!bb_seen(m, k) && 0))) { goal = k; break; }
+        for (int d = 0; d < 4; d++) if (m->ways[k] >> d & 1) { int n = k + bb_dx[d] + bb_dy[d] * BB_MW; if (prev[n] == -2) { prev[n] = k; q[t++] = n; } }
+    }
+    if (goal < 0) goal = m->out;
+    if (goal == m->pos) return;
+    int k = goal;
+    while (prev[k] != m->pos && prev[k] >= 0) k = prev[k];
+    for (int d = 0; d < 4; d++) if (m->ways[m->pos] >> d & 1 && m->pos + bb_dx[d] + bb_dy[d] * BB_MW == k) { bbg.map.dir = (int8_t)d; break; }
+    lock(); bb_step(&bbg, 1); unlock();
+}
+static void bd_auto(int n)
+{
+    for (int i = 0; i < n && bdu.on; i++) {
+        bbu.seq = bbg.roll_seq;
+        bbu.reveal_t = SDL_GetTicks() - 100000u;
+        bd_tick();
+        if (bbg.screen == BB_TAVERN) break;
+        bd_build();
+        if (bd_walking() && bbg.map.pos != bbg.map.out) { bd_auto_walk(); continue; }
+        if (!bbu.nopt) continue;
+        int pick = -1;
+        for (int j = 0; j < bbu.nopt && pick < 0; j++) {   /* forward first: exit, roll, ok, done, composed */
+            int kd = bbu.opt[j].kind;
+            if (kd == BO_EXIT || kd == BO_FATE || kd == BO_VILLAGE || (kd == BO_ROLL && bbg.enc.bard >= 0)) pick = j;
+            if (kd == BO_APPR && bbg.enc.bard < 0 && bb_approach_open(&bbg, bbu.opt[j].arg)) pick = j;
+            if (kd == BO_COMPOSED && bbg.vsel >= 0) pick = j;
+        }
+        if (pick < 0) {
+            int c[BO_MAX + 6], nc = 0;
+            for (int j = 0; j < bbu.nopt; j++) {
+                int kd = bbu.opt[j].kind;
+                if (kd == BO_SET || kd == BO_LEAVE || kd == BO_NEW || kd == BO_UNDO || kd == BO_CANCEL || kd == BO_COMPOSED || kd == BO_HELP || kd == BO_CARD || kd == BO_ROLL || kd == BO_APPR) continue;
+                if (kd == BO_BAG && bd_auto_rng(4)) continue;
+                c[nc++] = j;
+            }
+            if (!nc) for (int j = 0; j < bbu.nopt; j++) if (bbu.opt[j].kind == BO_COMPOSED || bbu.opt[j].kind == BO_OK) c[nc++] = j;
+            if (!nc) continue;
+            pick = c[bd_auto_rng(nc)];
+        }
+        if (bbu.opt[pick].kind == BO_FATE && !bbu.confirm) bd_do(&bbu.opt[pick]);
+        bd_do(&bbu.opt[pick]);
+        bbu.seq = bbg.roll_seq;
+    }
+    bd_build();
 }
