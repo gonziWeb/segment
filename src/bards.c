@@ -646,10 +646,11 @@ static void bd_input(int b, int ev)              /* the BARDS page */
         else return;
     }
     bd_build();
-    if (bd_walking() && (b == B_UP || b == B_DOWN || b == B_LEFT || b == B_RIGHT)) {   /* the d-pad walks */
-        static const int8_t DIR[4] = {0, 2, 3, 1};
-        g->map.dir = DIR[b - B_UP];
-        lock(); bb_step(g, 1); unlock();
+    if (bd_walking() && (b == B_UP || b == B_DOWN || b == B_LEFT || b == B_RIGHT)) {   /* the d-pad walks, as you face */
+        lock();
+        if (b == B_UP || b == B_DOWN) bb_step(g, b == B_UP ? 1 : -1);
+        else bb_turn(g, b == B_RIGHT ? 1 : -1);
+        unlock();
         if (g->roll_seq != bbu.seq) { bbu.roll_t = SDL_GetTicks(); if (g->die_kind != 20) bbu.seq = g->roll_seq; }
         bbu.cur = 0;
         bbu.msg = 0;
@@ -833,6 +834,233 @@ static void bd_map(int x0, int y0)
         }
     }
 }
+/* ------------------------------------------------------------------ the walk, in first person --- */
+/* A small raycaster over the biome's squares (their ways are the openings, every other side a wall), drawn at
+ * 192 x 96 in the pictures' inks (paper, ink, a red), dithered as they are, and shown twice as big: a hedge on the
+ * plain, reeds in the marsh, rock in the mountain; the ways drawn on the ground as paths; a sign on each place known
+ * (! encounter, $ merchant, + chest, ? event, ^ the exit). A step or a turn glides over 200 ms. */
+#define FV_W 192
+#define FV_H 96
+#define FV_PAPER 0xFFE9DFC4u
+#define FV_RED   0xFFA3191Bu
+#define FV_INK   0xFF17130Fu
+static SDL_Texture *fv_tex;
+static uint32_t fv_px[FV_W * FV_H];
+static float fv_z[FV_W];
+static struct { float x, y, a, fx, fy, fa, tx, ty, ta; Uint32 t0; int on; } fv;
+static const uint8_t FV_BAYER[16] = {0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5};
+static uint32_t fv_h(uint32_t a) { a ^= a >> 16; a *= 0x7feb352du; a ^= a >> 15; a *= 0x846ca68bu; a ^= a >> 16; return a; }
+static float fv_n(int x, int y, uint32_t s) { return (float)(fv_h((uint32_t)x * 73856093u ^ (uint32_t)y * 19349663u ^ s * 83492791u) & 1023u) / 1023.f; }
+static float fv_sn(float x, uint32_t s)          /* smooth 1D noise, 0..1 */
+{
+    int i = (int)floorf(x); float f = x - (float)i; f = f * f * (3.f - 2.f * f);
+    return fv_n(i, 0, s) * (1.f - f) + fv_n(i + 1, 0, s) * f;
+}
+static float fv_fr(float x) { return x - floorf(x); }
+static uint32_t fv_dith(float l, int x, int y) { return l * 16.f > (float)FV_BAYER[(y & 3) * 4 + (x & 3)] + .5f ? FV_PAPER : FV_INK; }
+static float fv_mist(float l, float d) { float f = (d - 1.6f) / 6.f; f = f < 0 ? 0 : f > .8f ? .8f : f; return l + (.86f - l) * f; }
+
+static float fv_sn2(float x, float y, uint32_t s)   /* smooth 2D noise, 0..1 */
+{
+    int i = (int)floorf(x), j = (int)floorf(y); float f = x - (float)i, g = y - (float)j;
+    f = f * f * (3.f - 2.f * f); g = g * g * (3.f - 2.f * g);
+    float a = fv_n(i, j, s) + (fv_n(i + 1, j, s) - fv_n(i, j, s)) * f, b = fv_n(i, j + 1, s) + (fv_n(i + 1, j + 1, s) - fv_n(i, j + 1, s)) * f;
+    return a + (b - a) * g;
+}
+/* a wall: u along it, v from its top (0) to its foot (1); < 0 the sky shows through, > 1.5 red */
+static float fv_wall(int bi, float u, float v, uint32_t s)
+{
+    float l;
+    if (bi == 1) {                               /* the marsh: a bank of reeds, a few bulrushes */
+        float r = u * 9.f; int c = (int)floorf(r); float w = r - (float)c;
+        float top = .08f + .3f * fv_n(c, 1, s);
+        if (v < top) return w > .25f && w < .45f && v > top - .08f && fv_n(c, 2, s) > .7f ? 2.f : -1.f;   /* a bulrush */
+        if (v < top + .02f) return .05f;
+        l = w < .6f ? .6f - w * .7f : .12f;     /* a stalk lit from the left, the dark between */
+        if (v > .7f) l *= 1.f - (v - .7f) * 2.2f;   /* the mud */
+        return l;
+    }
+    if (bi == 2) {                               /* the mountain: big blocks of rock, their top broken */
+        float top = .18f * fv_sn(u * 4.f, s);
+        if (v < top) return -1.f;
+        if (v < top + .025f) return .05f;
+        int row = (int)floorf(v * 3.f); float off = row & 1 ? .5f : 0.f, cu = u * 1.6f + off + .3f * fv_n(row, 7, s);
+        float fu = fv_fr(cu), fvv = fv_fr(v * 3.f);
+        if (fvv < .07f || fu < .05f) return .06f;
+        l = .62f - .4f * fvv - .18f * fu + .12f * (fv_sn2(u * 10.f, v * 10.f, s) - .5f);   /* lit from the top left */
+        return l;
+    }
+    {                                            /* the plain: a hedge, rounded on top, a rare flower */
+        float top = .1f + .12f * fv_sn(u * 5.f, s);
+        if (v < top) return -1.f;
+        if (v < top + .025f) return .05f;
+        float n = fv_sn2(u * 7.f, v * 6.f, s), d = fv_sn2(u * 18.f, v * 15.f, s ^ 99u);
+        l = .14f + .34f * n + (d > .68f ? .16f : 0.f);
+        if (v < top + .1f) l += .22f;
+        if (v > .7f) l *= 1.f - (v - .7f) * 2.3f;   /* its shadow at the foot */
+        return l;
+    }
+}
+/* the ground at (wx, wy): the ways of its square drawn as a path */
+static float fv_ground(int bi, float wx, float wy)
+{
+    const struct bb_map *m = &bbg.map;
+    int cx = (int)floorf(wx), cy = (int)floorf(wy), path = 0, edge = 0;
+    float fx = wx - (float)cx, fy = wy - (float)cy;
+    if (cx >= 0 && cy >= 0 && cx < BB_MW && cy < BB_MH) {
+        int w = m->ways[cy * BB_MW + cx];
+        float ax = fabsf(fx - .5f), ay = fabsf(fy - .5f), hw = .18f;
+        int vert = (fy < .5f && (w & 1)) || (fy > .5f && (w & 4)), hori = (fx > .5f && (w & 2)) || (fx < .5f && (w & 8));
+        if (w && ax < hw && ay < hw) path = 1;
+        if (ax < hw && vert) path = 1;
+        if (ay < hw && hori) path = 1;
+        if (!path && w && ((ax < hw + .04f && (vert || ay < hw + .04f)) || (ay < hw + .04f && (hori || ax < hw + .04f)))) edge = 1;
+    }
+    if (bi == 1) {                               /* the marsh: dark water and its ripples; a boardwalk */
+        if (path) return fv_fr((fabsf(fx - .5f) < .18f ? fy : fx) * 8.f) < .12f ? .25f : .7f;
+        if (edge) return .08f;
+        return .22f + (fv_fr(wy * 5.f + .4f * sinf(wx * 6.f)) < .1f ? .3f : 0.f);
+    }
+    if (bi == 2) {                               /* the mountain: scree, a track of light stone */
+        float g = fv_sn2(wx * 6.f, wy * 6.f, 5u);
+        if (edge) return .15f;
+        return path ? .72f + .15f * g : .35f + .25f * g;
+    }
+    {                                            /* the plain: grass, a few tufts, a dirt road */
+        float g = fv_sn2(wx * 5.f, wy * 5.f, 9u);
+        if (path) return .8f;
+        if (edge) return .25f;
+        return fv_n((int)floorf(wx * 10.f), (int)floorf(wy * 10.f), 9u) > .94f ? .2f : .5f + .15f * g;
+    }
+}
+static const uint8_t FV_GLYPH[5][7] = {          /* 5 x 7: ! $ + ? ^ */
+    {4, 4, 4, 4, 4, 0, 4}, {4, 15, 20, 14, 5, 30, 4}, {0, 4, 4, 31, 4, 4, 0}, {14, 17, 1, 6, 4, 0, 4}, {4, 14, 21, 4, 4, 4, 4}};
+static void fv_render(int bi, float bob)
+{
+    const struct bb_map *m = &bbg.map;
+    float dx = sinf(fv.a), dy = -cosf(fv.a), px = cosf(fv.a) * .7f, py = sinf(fv.a) * .7f;
+    float hz = FV_H * .42f + bob;              /* (the horizon a little high: more ground) */
+    /* the sky and the ground */
+    float cu[FV_W];
+    for (int x = 0; x < FV_W; x++) cu[x] = (fv.a + atanf(((2.f * x / FV_W) - 1.f) * .7f)) * 40.74f;   /* (256 columns a turn) */
+    for (int y = 0; y < FV_H; y++) {
+        uint32_t *row = fv_px + y * FV_W;
+        if (y < hz) {
+            for (int x = 0; x < FV_W; x++) {
+                float u = cu[x];
+                float l = .95f - (hz - y) / hz * .3f;
+                float cl = fv_sn(u * .12f, 21u) * fv_sn(u * .05f + y * .02f, 22u);
+                if (cl > .45f && y > 6 && y < hz - 14) l -= .3f * (cl - .45f) * 4.f;
+                if (bi == 2) { float r = 8.f + 16.f * fv_sn(u * .08f, 31u) + 4.f * fv_sn(u * .4f, 32u); if (y > hz - r) l = .5f + .2f * ((hz - y) / r); }
+                if (bi == 1 && y > hz - 6) l = .7f;   /* the mist over the water */
+                row[x] = fv_dith(l, x, y);
+            }
+        } else {
+            float rd = (FV_H * .5f) / ((float)y - hz + .5f);
+            float rx0 = dx - px, ry0 = dy - py, rx1 = dx + px, ry1 = dy + py;
+            for (int x = 0; x < FV_W; x++) {
+                float t = (float)x / FV_W;
+                float wx = fv.x + rd * (rx0 + (rx1 - rx0) * t), wy = fv.y + rd * (ry0 + (ry1 - ry0) * t);
+                row[x] = fv_dith(fv_mist(fv_ground(bi, wx, wy), rd), x, y);
+            }
+        }
+    }
+    /* the walls: a ray a column, square by square, stopped by a side with no way */
+    for (int x = 0; x < FV_W; x++) {
+        float cam = 2.f * x / FV_W - 1.f, rx = dx + px * cam, ry = dy + py * cam;
+        int mx = (int)floorf(fv.x), my = (int)floorf(fv.y), sx = rx < 0 ? -1 : 1, sy = ry < 0 ? -1 : 1, side = 0, hit = 0, ed = 0;
+        float ddx = rx == 0 ? 1e30f : fabsf(1.f / rx), ddy = ry == 0 ? 1e30f : fabsf(1.f / ry);
+        float sdx = (rx < 0 ? fv.x - mx : mx + 1.f - fv.x) * ddx, sdy = (ry < 0 ? fv.y - my : my + 1.f - fv.y) * ddy, d = 30.f;
+        for (int i = 0; i < 24 && !hit; i++) {
+            int k = my * BB_MW + mx, in = mx >= 0 && my >= 0 && mx < BB_MW && my < BB_MH;
+            if (sdx < sdy) { ed = sx > 0 ? 1 : 3; if (!in || !(m->ways[k] >> ed & 1)) { hit = 1; side = 0; d = sdx; } else { sdx += ddx; mx += sx; } }
+            else           { ed = sy > 0 ? 2 : 0; if (!in || !(m->ways[k] >> ed & 1)) { hit = 1; side = 1; d = sdy; } else { sdy += ddy; my += sy; } }
+        }
+        if (d < .05f) d = .05f;
+        fv_z[x] = d;
+        if (!hit) continue;
+        float u = side == 0 ? fv.y + d * ry : fv.x + d * rx;
+        u -= floorf(u);
+        if ((side == 0 && rx < 0) || (side == 1 && ry > 0)) u = 1.f - u;
+        uint32_t s = fv_h((uint32_t)(my * BB_MW + mx) * 4u + (uint32_t)ed + 1u);
+        float lh = FV_H * .85f / d, top = hz + FV_H * .5f / d - lh, shade = side ? 1.f : .72f;   /* a wall .85 high, the eye at .5 */
+        int y0 = (int)ceilf(top), y1 = (int)(hz + FV_H * .5f / d);
+        int corner = u < .025f || u > .975f;     /* its ends: a line, the shapes read */
+        if (y0 < 0) y0 = 0;
+        if (y1 > FV_H - 1) y1 = FV_H - 1;
+        for (int y = y0; y <= y1; y++) {
+            float l = fv_wall(bi, u, ((float)y - top) / lh, s);
+            if (l < 0) continue;
+            if (corner && d < 4.f) l = .04f;
+            fv_px[y * FV_W + x] = l > 1.5f ? FV_RED : fv_dith(fv_mist(l * shade, d), x, y);
+        }
+    }
+    /* the signs, the farthest first */
+    int sk[BB_CELLS], ns = 0;
+    float sd[BB_CELLS];
+    for (int k = 0; k < BB_CELLS; k++) {
+        int what = k == m->out ? 5 : m->place[k];
+        if (!what || k == m->pos || !bb_known(&bbg, k)) continue;
+        float ox = (float)(k % BB_MW) + .5f - fv.x, oy = (float)(k / BB_MW) + .5f - fv.y;
+        sd[ns] = ox * ox + oy * oy; sk[ns++] = k;
+    }
+    for (int i = 1; i < ns; i++) for (int j = i; j > 0 && sd[j] > sd[j - 1]; j--) {
+        float t = sd[j]; sd[j] = sd[j - 1]; sd[j - 1] = t; int q = sk[j]; sk[j] = sk[j - 1]; sk[j - 1] = q;
+    }
+    float inv = 1.f / (px * dy - dx * py);
+    for (int i = 0; i < ns; i++) {
+        int k = sk[i], what = k == m->out ? 5 : m->place[k];
+        float ox = (float)(k % BB_MW) + .5f - fv.x, oy = (float)(k / BB_MW) + .5f - fv.y;
+        float tx = inv * (dy * ox - dx * oy), ty = inv * (-py * ox + px * oy);
+        if (ty < .25f) continue;
+        float h = FV_H / ty * .6f, w = h * .55f, cx = FV_W * .5f * (1.f + tx / ty), foot = hz + FV_H / ty * .5f;
+        int x0 = (int)(cx - w * .5f), x1 = (int)(cx + w * .5f), y0 = (int)(foot - h), y1 = (int)foot;
+        const uint8_t *gl = FV_GLYPH[what - 1];
+        for (int x = x0 < 0 ? 0 : x0; x <= x1 && x < FV_W; x++) {
+            if (fv_z[x] < ty) continue;
+            float su = (x - (cx - w * .5f)) / w;
+            for (int y = y0 < 0 ? 0 : y0; y <= y1 && y < FV_H; y++) {
+                float sv = (y - (foot - h)) / h;
+                uint32_t c;
+                if (sv > .5f) { if (fabsf(su - .5f) > .07f) continue; c = FV_INK; }      /* the post */
+                else if (su < .06f || su > .94f || sv < .03f || sv > .47f) c = FV_INK;       /* the board's edge */
+                else {
+                    int gx = (int)((su - .25f) / .5f * 5.f), gy = (int)((sv - .08f) / .36f * 7.f);
+                    int on = gx >= 0 && gx < 5 && gy >= 0 && gy < 7 && (gl[gy] >> (4 - gx) & 1);
+                    c = what == 5 ? (on ? FV_RED : FV_PAPER) : (on ? FV_PAPER : FV_RED);   /* the exit: paper, a red arrow */
+                }
+                fv_px[y * FV_W + x] = c;
+            }
+        }
+    }
+}
+static void bd_fps(int x0, int y0, int bi)       /* the view, 384 x 192 at (x0, y0) */
+{
+    const struct bb_map *m = &bbg.map;
+    Uint32 now = SDL_GetTicks();
+    static Uint32 last;
+    if (now - last > 300u) fv.on = 0;            /* (back on the walk after a screen: no glide) */
+    last = now;
+    float tx = (float)(m->pos % BB_MW) + .5f, ty = (float)(m->pos / BB_MW) + .5f, ta = (float)m->dir * 1.5707963f;
+    float k = fv.on ? (float)(now - fv.t0) / 200.f : 1.f;
+    if (k > 1.f) k = 1.f;
+    float e = k * k * (3.f - 2.f * k);
+    float cx = fv.fx + (fv.tx - fv.fx) * e, cy = fv.fy + (fv.ty - fv.fy) * e, ca = fv.fa + (fv.ta - fv.fa) * e;
+    while (ta - ca > 3.1415927f) ta -= 6.2831853f;
+    while (ca - ta > 3.1415927f) ta += 6.2831853f;
+    if (!fv.on || fabsf(tx - cx) + fabsf(ty - cy) > 1.5f) { fv.fx = fv.tx = tx; fv.fy = fv.ty = ty; fv.fa = fv.ta = ta; fv.on = 1; cx = tx; cy = ty; ca = ta; e = 1.f; fv.t0 = now - 1000u; }
+    else if (fabsf(tx - fv.tx) + fabsf(ty - fv.ty) > .01f || fabsf(ta - fv.ta) > .01f) {
+        fv.fx = cx; fv.fy = cy; fv.fa = ca; fv.tx = tx; fv.ty = ty; fv.ta = ta; fv.t0 = now; e = 0.f;
+    }
+    fv.x = cx - sinf(ca) * .32f; fv.y = cy + cosf(ca) * .32f; fv.a = ca;   /* (a step back in the square: its walls in view) */
+    int walking = fabsf(fv.tx - fv.fx) + fabsf(fv.ty - fv.fy) > .5f && e < 1.f;
+    fv_render(bi, walking ? -2.f * sinf(e * 3.1415927f) : 0.f);
+    if (!fv_tex) fv_tex = SDL_CreateTexture(ren, SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_STREAMING, FV_W, FV_H);
+    if (!fv_tex) return;
+    SDL_UpdateTexture(fv_tex, 0, fv_px, FV_W * 4);
+    SDL_Rect dst = {x0, y0, FV_W * 2, FV_H * 2};
+    SDL_RenderCopy(ren, fv_tex, 0, &dst);
+}
 static uint32_t bb_roll_now;
 /* the body of each screen (ui_bards.c's bb_body, at 640 x 480); -> the y where the list starts */
 static int bd_body(char *b)
@@ -1015,13 +1243,18 @@ static int bd_body(char *b)
     /* walking: the map, what is here, the bag */
     bd_frame(13, 55, 216, 186, BD_DARK);
     bd_map(16, 58);
+    static int fbi = -2;
+    if (fbi == -2) fbi = getenv("SLOOPBOX_BD_BIOME") ? atoi(getenv("SLOOPBOX_BD_BIOME")) : -1;   /* (test hook) */
+    bd_fps(240, 50, fbi >= 0 ? fbi : x ? x->biome : 0);   /* the walk, in first person */
+    bd_frame(238, 48, 388, 196, BD_DARK);
     b[0] = 0; bb_cat(b, "BAG "); bb_catn(b, g->ncards); bb_cat(b, "/7");
-    text_at(250, 56, b, bb_hand_full(g) ? BD_RED : BD_DIM, 0);
+    text_at(16, 250, b, bb_hand_full(g) ? BD_RED : BD_DIM, 0);
     if (bbu.cur < bbu.nopt && (bbu.opt[bbu.cur].kind == BO_BAG || bbu.opt[bbu.cur].kind == BO_DISCARD))
-        bd_side(80, 7, bb_str(bb_t_card[g->cards[bbu.opt[bbu.cur].arg]][1]), BD_PAPER);
-    else bd_side(80, 7, bb_hand_full(g) ? "8 cards: throw one away." : bbu.pose ? "On which track?" :
-            g->map.pos == g->map.out ? "The exit." : "D-pad: walk. ! encounter  $ merchant  + chest  ? event  ^ exit.", bb_hand_full(g) ? BD_RED : BD_DIM);
-    return 256;
+        bd_wrap(100, 250, 524, 1, bb_str(bb_t_card[g->cards[bbu.opt[bbu.cur].arg]][1]), BD_PAPER, 0);
+    else bd_wrap(100, 250, 524, 1, bb_hand_full(g) ? "8 cards: throw one away." : bbu.pose ? "On which track?" :
+            g->map.pos == g->map.out ? "The exit." : "Up: walk. Left/right: turn. ! encounter $ merchant + chest ? event ^ exit",
+            bb_hand_full(g) ? BD_RED : BD_DIM, 0);
+    return 278;
 }
 static void bd_draw_menu(void)
 {
@@ -1095,7 +1328,7 @@ static void bd_page(void)                        /* the BARDS page */
     }
     fill(12, SH - 30, 616, 1, BD_DIM);
     if (bbu.msg) text_at(16, SH - 24, bbu.msg, BD_RED, 0);
-    else text_at(16, SH - 24, bd_walking() ? "D-PAD walk   L2/R2 choose   A ok   X bag   B menu" :
+    else text_at(16, SH - 24, bd_walking() ? "UP/DOWN walk  L/R turn  L2/R2 choose  A ok  X bag  B menu" :
                  "U/D choose   A ok   X bag   B menu   SELECT+R music   START play", BD_DIM, 0);
     if (bdu.bag) bd_draw_bag();
     if (bdu.menu) bd_draw_menu();

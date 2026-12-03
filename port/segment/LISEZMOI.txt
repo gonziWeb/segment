@@ -1,4 +1,4 @@
-SEGMENT 0.10.2 - groovebox à la manette pour R36S (ArkOS)
+SEGMENT 0.11.0 - groovebox à la manette pour R36S (ArkOS)
 ======================================================
 (anciennement SLOOPBOX)
 
@@ -24,6 +24,16 @@ est propre à SEGMENT) :
 - Banques DX7 pour le moteur FM6 : les 128 sons d'usine du FM-1
   (KingParamount/fm1-factory-presets) et 26 banques à thème
   (mene311/fm1-banks, MIT), soit 960 voix.
+
+NOUVEAU DANS LA 0.11.0
+----------------------
+Beat & Bards : la marche en vue subjective (fausse 3D). À côté de la petite
+  carte, on voit le biome devant soi, tramé dans les encres des gravures :
+  des haies dans la plaine, des roseaux dans le marais, de la roche dans la
+  montagne. Les chemins sont tracés au sol, et chaque lieu connu a son
+  panneau (! rencontre, $ marchand, + coffre, ? événement, flèche : sortie).
+  Les touches suivent le regard : haut avance, bas recule, gauche/droite
+  tourne. Un pas ou un quart de tour glisse en 0,2 s.
 
 NOUVEAU DANS LA 0.10.2
 ----------------------
@@ -367,7 +377,8 @@ Le voyage :
 
 Touches sur la page BARDS :
   haut/bas        choisir dans la liste       A   faire
-  la croix        marcher sur la carte (L2/R2 choisit alors dans la liste)
+  en marchant     haut avance, bas recule, gauche/droite tourne
+                  (L2/R2 choisit alors dans la liste)
   X               le sac : voir ses cartes (A : jouer la carte choisie)
   B               menu (sur une carte à poser : annuler)
   SELECT + gauche/droite   les pages BARDS, SEQ, LIVE, FX, SOUND, MIX
