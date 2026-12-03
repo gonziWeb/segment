@@ -46,7 +46,7 @@
 
 #define SW 640
 #define SH 480
-#define APP_VERSION "0.7.2"
+#define APP_VERSION "0.7.3"
 
 /* ------------------------------------------------------------------ colours --- */
 typedef struct { uint8_t r, g, b; } rgb_t;
@@ -794,23 +794,32 @@ static Uint32 bnext[B_N];
 static int raw_map[B_N] = {8, 9, 10, 11, 1, 0, 2, 3, 4, 5, 6, 7, 12, 13};   /* R36S/ArkOS raw joystick guess (cfg) */
 static int layout_xbox;                        /* 0: Nintendo labels (R36S: A right, B bottom) */
 static int audio_out_cfg;                      /* segment.cfg audio_out: 0 the system's output (else the console's), 1 always the console's */
-static int face_map[4] = {-1, -1, -1, -1};     /* BUTTON SETUP: SDL's A, B, X, Y -> our button (segment.cfg btn_*) */
-static void cfg_set(const char *key, int v)     /* one setting of segment.cfg changed (the others as they were) */
+static int face_map[4] = {-1, -1, -1, -1};
+static int face_cfg;                           /* face_map came from segment.cfg (BUTTON SETUP): it wins over es_input.cfg */     /* BUTTON SETUP: SDL's A, B, X, Y -> our button (segment.cfg btn_*) */
+static void cfg_set(const char *key, int v)     /* one setting of segment.cfg changed (the others as they were); written
+                                                  * in place: renaming over a file can fail on the SD card's exFAT */
 {
-    char path[700], tmp[720], line[256], k[64];
-    snprintf(path, sizeof path, "%ssegment.cfg", base_dir);
-    snprintf(tmp, sizeof tmp, "%s.new", path);
-    FILE *f = fopen(path, "r"), *o = fopen(tmp, "w");
-    if (!o) { if (f) fclose(f); return; }
+    char path[700], line[256], k[64];
+    static char buf[16384];
+    size_t n = 0;
     int done = 0, d;
+    snprintf(path, sizeof path, "%ssegment.cfg", base_dir);
+    FILE *f = fopen(path, "r");
     while (f && fgets(line, sizeof line, f)) {
-        if (line[0] != '#' && sscanf(line, " %63[^= ] = %d", k, &d) == 2 && !strcmp(k, key)) { fprintf(o, "%s = %d\n", key, v); done = 1; }
-        else fputs(line, o);
+        if (line[0] != '#' && sscanf(line, " %63[^= ] = %d", k, &d) == 2 && !strcmp(k, key)) {
+            snprintf(line, sizeof line, "%s = %d\n", key, v);
+            done = 1;
+        }
+        size_t l = strlen(line);
+        if (n + l < sizeof buf) { memcpy(buf + n, line, l); n += l; }
     }
-    if (!done) fprintf(o, "%s = %d\n", key, v);
     if (f) fclose(f);
+    if (!done) n += (size_t)snprintf(buf + n, sizeof buf - n, "%s = %d\n", key, v);
+    FILE *o = fopen(path, "w");
+    if (!o) { fprintf(stderr, "cfg: cannot write %s\n", path); return; }
+    fwrite(buf, 1, n, o);
     fclose(o);
-    rename(tmp, path);
+    sync();
 }
 static char last_raw[64] = "-";
 static int held(int b) { return bmask[b] != 0; }
@@ -861,9 +870,10 @@ static void cfg_load(void)
         if (!strncmp(k, "btn_", 4) && v >= 0 && v < 4) {   /* btn_a = 1: SDL's button 1 (B) is our A */
             static const char FN[4] = {'a', 'b', 'x', 'y'};
             static const int FB[4] = {B_A, B_B, B_X, B_Y};
-            for (int i = 0; i < 4; i++) if (k[4] == FN[i] && !k[5]) face_map[v] = FB[i];
+            for (int i = 0; i < 4; i++) if (k[4] == FN[i] && !k[5]) { face_map[v] = FB[i]; face_cfg = 1; }
         }
         if (!strcmp(k, "audio_out")) audio_out_cfg = v;
+        if (!strcmp(k, "buttons_set") && v) face_cfg = 1;
         if (!strcmp(k, "audio_cores") && !getenv("SLOOPBOX_CORES")) { char c[16]; snprintf(c, sizeof c, "%d", v); setenv("SLOOPBOX_CORES", c, 1); }
         for (int b = 0; b < B_N; b++) {
             char n[32];
@@ -872,6 +882,68 @@ static void cfg_load(void)
         }
     }
     fclose(f);
+}
+
+/* EmulationStation's button setup (es_input.cfg: the console's own, made at the first start of ArkOS): which joystick
+ * button is A, B, X, Y. With the pad's SDL binding it maps SDL's A/B/X/Y to the right ones, so the labels match
+ * without BUTTON SETUP (which wins when it was done) */
+static int es_btn[4] = {-1, -1, -1, -1};          /* joystick button of a, b, x, y in es_input.cfg */
+static void es_input_load(const char *devname)
+{
+    static const char *const PATHS[] = {"/home/ark/.emulationstation/es_input.cfg", "/root/.emulationstation/es_input.cfg",
+                                        "/etc/emulationstation/es_input.cfg", "/opt/system/Tools/es_input.cfg", 0};
+    static const char NM[4] = {'a', 'b', 'x', 'y'};
+    char home[300];
+    const char *hp = getenv("HOME");
+    snprintf(home, sizeof home, "%s/.emulationstation/es_input.cfg", hp ? hp : "/root");
+    for (int pi = -1; PATHS[pi + 1] || pi < 0; pi++) {
+        FILE *f = fopen(pi < 0 ? home : PATHS[pi], "r");
+        if (!f) continue;
+        char ln[512];
+        int in = 0, best = 0, got[4] = {-1, -1, -1, -1};
+        while (fgets(ln, sizeof ln, f)) {
+            if (strstr(ln, "<inputConfig")) {
+                in = strstr(ln, "type=\"joystick\"") != 0;
+                if (in && devname && devname[0] && strstr(ln, devname)) best = 1;
+                for (int i = 0; i < 4 && in; i++) got[i] = -1;
+            } else if (strstr(ln, "</inputConfig>")) {
+                if (in && got[0] >= 0 && got[1] >= 0 && (es_btn[0] < 0 || best)) memcpy(es_btn, got, sizeof got);
+                if (best) break;
+                in = 0;
+            } else if (in) {
+                char *nm = strstr(ln, "name=\""), *ty = strstr(ln, "type=\"button\""), *id = strstr(ln, "id=\"");
+                if (nm && ty && id && nm[7] == '"')
+                    for (int i = 0; i < 4; i++) if (nm[6] == NM[i]) got[i] = atoi(id + 4);
+            }
+        }
+        fclose(f);
+        if (es_btn[0] >= 0) { fprintf(stderr, "buttons: es_input.cfg %s: a=%d b=%d x=%d y=%d\n", pi < 0 ? home : PATHS[pi], es_btn[0], es_btn[1], es_btn[2], es_btn[3]); return; }
+    }
+    fprintf(stderr, "buttons: no es_input.cfg found\n");
+}
+static void es_map_controller(SDL_GameController *gc)   /* SDL's A/B/X/Y -> the labels es_input.cfg gives their buttons */
+{
+    static const int FB[4] = {B_A, B_B, B_X, B_Y};
+    if (!gc) return;
+    es_input_load(SDL_GameControllerName(gc));
+    if (face_cfg || es_btn[0] < 0) return;
+    int m[4] = {-1, -1, -1, -1}, ok = 1;
+    for (int sb = SDL_CONTROLLER_BUTTON_A; sb <= SDL_CONTROLLER_BUTTON_Y; sb++) {
+        SDL_GameControllerButtonBind bd = SDL_GameControllerGetBindForButton(gc, (SDL_GameControllerButton)sb);
+        if (bd.bindType != SDL_CONTROLLER_BINDTYPE_BUTTON) { ok = 0; break; }
+        for (int i = 0; i < 4; i++) if (es_btn[i] == bd.value.button) m[sb] = FB[i];
+        if (m[sb] < 0) ok = 0;
+    }
+    if (!ok) { fprintf(stderr, "buttons: es_input.cfg does not cover the pad's A/B/X/Y, keeping the default\n"); return; }
+    memcpy(face_map, m, sizeof m);
+    fprintf(stderr, "buttons: from es_input.cfg (SDL A->%s B->%s X->%s Y->%s)\n", BTN_NAME[m[0]], BTN_NAME[m[1]], BTN_NAME[m[2]], BTN_NAME[m[3]]);
+}
+static void es_map_raw(void)                       /* raw joystick mode: A/B/X/Y straight from es_input.cfg */
+{
+    static const int FB[4] = {B_A, B_B, B_X, B_Y};
+    es_input_load(0);
+    if (face_cfg) return;
+    for (int i = 0; i < 4; i++) if (es_btn[i] >= 0) raw_map[FB[i]] = es_btn[i];
 }
 static int gc_button(int sdlb)
 {
@@ -2446,6 +2518,8 @@ static void bsetup_take(int btn, int raw)        /* a button pressed during BUTT
         if (raw) { raw_map[BS_BTN[i]] = bs_map[i]; cfg_set(RAWK[i], bs_map[i]); }
         else { face_map[bs_map[i]] = BS_BTN[i]; cfg_set(BTNK[i], bs_map[i]); }
     }
+    cfg_set("buttons_set", 1);
+    face_cfg = 1;
     memset(bmask, 0, sizeof bmask);
     toast("BUTTONS SAVED (segment.cfg)");
 }
@@ -3695,8 +3769,8 @@ int main(int argc, char **argv)
             case SDL_KEYUP: btn_set(key_button(e.key.keysym.sym), 1, 0); break;
             case SDL_JOYDEVICEADDED: {
                 int i = e.jdevice.which;
-                if (SDL_IsGameController(i)) SDL_GameControllerOpen(i);
-                else SDL_JoystickOpen(i);
+                if (SDL_IsGameController(i)) es_map_controller(SDL_GameControllerOpen(i));
+                else { SDL_JoystickOpen(i); es_map_raw(); }
                 break;
             }
             case SDL_CONTROLLERBUTTONDOWN: case SDL_CONTROLLERBUTTONUP:

@@ -1,4 +1,4 @@
-SEGMENT 0.7.2 - groovebox à la manette pour R36S (ArkOS)
+SEGMENT 0.7.3 - groovebox à la manette pour R36S (ArkOS)
 ======================================================
 (anciennement SLOOPBOX)
 
@@ -14,6 +14,14 @@ est propre à SEGMENT) :
 - HORTATOR (GPL-3.0) : 4 kits de batterie H.ANALOG, H.TRX, H.EFM, H.MODERN.
 - AMB-1 (charlesvestal/fm1-amb, MPL-2.0) de Charles Vestal : machine ambient
   générative inspirée de Music for Airports.
+
+NOUVEAU DANS LA 0.7.3
+---------------------
+- Les boutons suivent tout seuls le réglage de la console (celui
+  d'EmulationStation, es_input.cfg) : A, B, X, Y comme dans les menus.
+- BUTTON SETUP est bien gardé au redémarrage (segment.cfg est réécrit sur
+  place : renommer un fichier pouvait échouer sur la carte SD). Fait une fois,
+  il passe avant le réglage de la console.
 
 NOUVEAU DANS LA 0.7.2
 ---------------------
@@ -305,7 +313,8 @@ sauvegardé tout seul et rechargé au démarrage.
 
 SI LES BOUTONS NE RÉPONDENT PAS OU SONT INVERSÉS
 ------------------------------------------------
-- Le plus simple : écran FILE > BUTTON SETUP > A, puis appuie sur le
+- Par défaut, SEGMENT prend le réglage de la console (EmulationStation).
+- Sinon : écran FILE > BUTTON SETUP > A, puis appuie sur le
   bouton de DROITE, du BAS, du HAUT et de GAUCHE comme demandé. C'est
   enregistré dans segment.cfg (START annule).
 - Ou à la main : layout_xbox = 1 dans segment.cfg inverse A/B et X/Y.
