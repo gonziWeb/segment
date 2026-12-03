@@ -24,7 +24,7 @@ enum { V_POLY, V_MONO, V_LEGATO, V_UNISON };   /* P_VOICE */
  * presets store the engine index as a byte, and no shipped SLOOP was built with SLICE, so its number is stored
  * nowhere: FM6 may take 9 and SLICE moves up (engines.c ENGINES[], params.c N_ENGNAME follow this order) */
 #define SBX_NEXT 10                /* SLOOPBOX: engines from other firmwares (src/eng_ext.c) */
-#define NENGINES (12 + FELUCCA_SLICE + SBX_NEXT)
+#define NENGINES (12 + FELUCCA_SLICE + SBX_NEXT + 5)   /* (SEGMENT: + Melodee's PROPHET, CZ-1, SID: src/eng_mel.c) */
 #define ENGI_GRAIN 8u            /* GRAIN, PHYS, NOISE (SLOOP 2.5, appended after FM6: the stores keep the numbers) */
 #define ENGI_PHYS 10u
 #define ENGI_NOISE 11u

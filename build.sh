@@ -2,12 +2,13 @@
 # SLOOPBOX build.
 #   ./build.sh native   -> build/sloopbox         (this PC, for testing; needs libSDL2-2.0.so.0)
 #   ./build.sh r36s     -> build/aarch64/sloopbox (ArkOS on the R36S; needs zig: pip install ziglang)
-# Sources: src/ (SLOOPBOX), third_party/sloop (the SLOOP engine), third_party/amb1 (AMB-1's engine).
+# Sources: src/ (SLOOPBOX), third_party/sloop (the SLOOP engine), third_party/amb1 (AMB-1's engine),
+# third_party/melodee (Melodee's engines: src/mel_bridge.c).
 set -e
 cd "$(dirname "$0")"
 T=third_party
 SDLINC=${SDLINC:-/home/claude/deps/sdl2/include}
-SFLAGS="-O2 -fwrapv -fno-strict-aliasing -w -I$T/sloop/gen -I$T/sloop/src -I$T/sloop/hal -I$T/grimm -Isrc -I$SDLINC -D_REENTRANT"
+SFLAGS="-O2 -fwrapv -fno-strict-aliasing -w -I$T/sloop/gen -I$T/sloop/src -I$T/sloop/hal -I$T/grimm -I$T/x0x -Isrc -I$SDLINC -D_REENTRANT"
 AFLAGS="-O2 -w -I$T/amb1"
 
 objs() {   # $1 = compiler command, $2 = out dir, $3 = extra flags
@@ -18,9 +19,12 @@ objs() {   # $1 = compiler command, $2 = out dir, $3 = extra flags
     $1 -O2 -w -I$T/tonitor -Isrc $3 -c src/tn_bridge.c -o "$2/tn_bridge.o" &
     $1 -O2 -fwrapv -fno-strict-aliasing -w -I$T/hortator/src -I$T/hortator/hal -Isrc $3 -c src/hz_bridge.c -o "$2/hz_bridge.o" &
     $1 -O2 -w -Isrc $3 -c src/smp_load.c -o "$2/smp_load.o" &
+    $1 -O2 -w -I$T/x0x $3 -c $T/x0x/bass303.c -o "$2/x0x_303.o" &
+    $1 -O2 -fwrapv -fno-strict-aliasing -w -I$T/fm106 -Isrc $3 -c src/fm106_bridge.c -o "$2/fm106_bridge.o" &
+    $1 -O2 -fwrapv -fno-strict-aliasing -w -DNPART=8 -DNMIDI=0 -DMELODEE_BLE=0 -DMELODEE_USB_HOST=0 -I$T/melodee/gen -I$T/melodee/src -Isrc $3 -c src/mel_bridge.c -o "$2/mel_bridge.o" &
     $1 $SFLAGS $3 -c src/main.c -o "$2/main.o" &
     wait
-    for o in sb_inst0 amb amb_bridge tn_bridge hz_bridge smp_load main; do [ -f "$2/$o.o" ] || { echo "missing $o.o"; exit 1; }; done
+    for o in sb_inst0 amb amb_bridge tn_bridge hz_bridge smp_load mel_bridge x0x_303 fm106_bridge main; do [ -f "$2/$o.o" ] || { echo "missing $o.o"; exit 1; }; done
 }
 
 case "${1:-native}" in

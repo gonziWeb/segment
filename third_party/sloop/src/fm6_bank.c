@@ -71,8 +71,8 @@ static void fm6_bank_changed(void)
 {
     uint32_t t;
     for (t = 0; t < NPART; t++)
-        if (fm6_slot[t] >= FM6_NFACTORY && fm6_slot[t] != 0xFFu)
-            fm6_slot[t] = 0xFFu;
+        if (fm6_slot[t] >= FM6_NFACTORY && fm6_slot[t] != 0xFFFFu)
+            fm6_slot[t] = 0xFFFFu;
 }
 
 /* slot k = the packed record pk (0: erase), then the bank to flash: 0 ok, 1 bad slot, 2 flash error (the

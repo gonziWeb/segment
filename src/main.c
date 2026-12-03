@@ -46,7 +46,7 @@
 
 #define SW 640
 #define SH 480
-#define APP_VERSION "0.8.0"
+#define APP_VERSION "0.9.0"
 
 /* ------------------------------------------------------------------ colours --- */
 typedef struct { uint8_t r, g, b; } rgb_t;
@@ -3022,7 +3022,7 @@ static void draw_drums(void)
     for (int l = 0; l < DRUM_LANES; l++) {
         int y = y0 + l * rh;
         fill(0, y, x0 - 2, rh - 1, l == ui.lane[ph] ? mix(C_GRID2, tc, 60) : C_GRID2);
-        if ((uint32_t)t->p[P_E0] >= DRUM_CHOP && (uint32_t)t->p[P_E0] < DRUM_KITS) {   /* a CHOP kit: the lanes are slices */
+        if ((uint32_t)t->p[P_E0] >= DRUM_CHOP && (uint32_t)t->p[P_E0] < DRUM_MEL) {   /* a CHOP kit: the lanes are slices */
             char sl[12];
             sprintf(sl, "slice %d", l + 1);
             text_at(4, y + 3, sl, l == ui.lane[ph] ? C_TXT : C_DIM, 0);
@@ -3808,6 +3808,7 @@ static void run_keys(const char *script)
 /* ------------------------------------------------------------------- main --- */
 int main(int argc, char **argv)
 {
+    sbx_mel_init();                              /* (this copy's preset lists: the names the UI shows) */
     const char *shot = 0, *keys = 0;
     int demo = 0;
     for (int i = 1; i < argc; i++) {
@@ -3868,6 +3869,13 @@ int main(int argc, char **argv)
         if (keys) run_keys(keys);
         ext_poll_all();
         if (getenv("SLOOPBOX_FAKEMIDI")) { midi_on = 1; strcpy(midi_name, "AKAI MPK Mini Mk II"); for (const char *q = getenv("SLOOPBOX_FAKEMIDI"); *q; ) { int n = (int)strtol(q, (char **)&q, 10); if (n > 0 && n < 128) { midi_held[n] = 1; midi_ph[n] = CP(); if (n < 52) midi_lane_t[n - 36] = SDL_GetTicks() | 1; } while (*q == ',') q++; } }   /* (test hook) */
+        if (getenv("SLOOPBOX_ENGINE")) {            /* test hook: "track:engine:preset" */
+            int k = 0, en = 0, pr = 0;
+            sscanf(getenv("SLOOPBOX_ENGINE"), "%d:%d:%d", &k, &en, &pr);
+            lock(); ph_api(trp[k])->set_engine(ph_k(trp[k]), (uint32_t)en); ph_api(trp[k])->apply_preset(ph_k(trp[k]), (uint32_t)pr); unlock();
+            int16_t b[SB_CTL * 2];
+            for (int n = 0; n < 20; n++) IN[0]->render(b);   /* (the sound loads in the render) */
+        }
         if (getenv("SLOOPBOX_SPLASH")) splash_until = SDL_GetTicks() + 2600 - (Uint32)atoi(getenv("SLOOPBOX_SPLASH"));   /* (test hook) */
         if (getenv("SLOOPBOX_VOL")) { sys_vol = atoi(getenv("SLOOPBOX_VOL")); sys_vol_t = SDL_GetTicks() | 1; }   /* (test hook) */
         if (getenv("SLOOPBOX_HELP")) { bmask[B_SEL] = 1; ui.sel_used = 0; ui.sel_t = 0; SDL_Delay(500); }

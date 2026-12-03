@@ -108,6 +108,7 @@ static void sb_apply_preset(track_t *t, uint32_t pi)
     }
     preset_extras(t->p, pr);
     fm6_track_loaded(t);
+    sbx_mel_preset_chosen(t);                    /* (a Melodee engine: the preset's own values come back) */
 }
 
 /* ui.c set_engine_of: the engine's defaults and its first preset */
@@ -185,6 +186,7 @@ static void sb_drum_g_set(uint32_t dt, uint32_t which, int v) { drg[dt % NDRUMT]
 static void sb_init(void)
 {
     uint32_t i, k;
+    sbx_mel_init();                              /* (Melodee's and the Juno's preset names, before any UI) */
     memset(user_flash, 0xFF, sizeof user_flash);
     for (i = 0; i < G_COUNT; i++) song.g[i] = GP[i].def;
     song.g[G_SYNC] = 0;
@@ -235,7 +237,7 @@ static int sb_slice_view(uint32_t k, uint8_t *peaks, int np, uint16_t *starts, i
     track_t *t = &trk[k];
     uint32_t src, div;
     if (k >= NPART) {                            /* a drum track on a CHOP kit: its slot, its slices */
-        if ((uint32_t)t->p[P_E0] < DRUM_CHOP || (uint32_t)t->p[P_E0] >= DRUM_KITS) return 0;
+        if ((uint32_t)t->p[P_E0] < DRUM_CHOP || (uint32_t)t->p[P_E0] >= DRUM_MEL) return 0;
         src = (uint32_t)t->p[P_E0] - DRUM_CHOP + 1u;
         div = SLC_DIV_AUTO;
     } else {

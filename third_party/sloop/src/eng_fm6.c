@@ -37,12 +37,13 @@ typedef struct {                 /* a part's FM6 state: its engine arena (engine
     int32_t bus[2][FM6_N];       /* fm6_core_render's modulator buses: the part's own, so parts render on both cores */
 } fm6_part_t;
 #define FM6_BANK_N 27u           /* patch bank slots (fm6_bank.c) */
-#define FM6_NSLOT (FM6_NFACTORY + FM6_BANK_N)   /* PTCH: F1..F8, B1..B27 */
+#include "dx7_lib.h"              /* SEGMENT: 960 DX7 voices after the bank (DX7_LIB, DX7_LIB_NAMES) */
+#define FM6_NSLOT (FM6_NFACTORY + FM6_BANK_N + DX7_NLIB)   /* PTCH: F1..F8, B1..B27, then the library */
 #define FM6_PACKED 128u
 
 static uint8_t fm6_patch[NPART][FP_SIZE + 1u];  /* the parts' patches (main loop writes, then fm6_pgen) */
 static volatile uint8_t fm6_pgen[NPART];         /* +1 after each write of fm6_patch[t] */
-static uint8_t fm6_slot[NPART];                  /* the PTCH value last loaded (main loop); 0xFF = none */
+static uint16_t fm6_slot[NPART];                 /* the PTCH value last loaded (main loop); 0xFFFF = none (SEGMENT: 16 bits) */
 static struct {                                  /* the patch through the macros: the audio ISR's copy */
     uint8_t p[FP_SIZE + 1u];
     uint8_t gen, alg, fb, ok;
@@ -165,6 +166,8 @@ static void fm6_slot_get(uint32_t s, uint8_t *pk)
 {
     if (s < FM6_NFACTORY)
         memcpy(pk, FM6_FACTORY[s], FM6_PACKED);
+    else if (s >= FM6_NFACTORY + FM6_BANK_N && s < FM6_NSLOT)   /* SEGMENT: the DX7 library */
+        memcpy(pk, DX7_LIB[s - FM6_NFACTORY - FM6_BANK_N], FM6_PACKED);
     else if (s >= FM6_NSLOT || !fm6_bank_read || fm6_bank_read(s - FM6_NFACTORY, pk))
         memcpy(pk, FM6_INIT, FM6_PACKED);
 }
@@ -177,7 +180,7 @@ static void fm6_load_slot(uint32_t tr, uint32_t s)
     fm6_slot_get(s, pk);
     fm6_unpack(pk, v);
     fm6_set_patch(tr, v);
-    fm6_slot[tr] = (uint8_t)s;
+    fm6_slot[tr] = (uint16_t)s;
 }
 
 /* a sound load put a PTCH value in (a preset, a user preset, a project, an engine change): its patch */
@@ -205,7 +208,7 @@ static void fm6_init(void)
     fm6_unpack(FM6_INIT, v);
     for (tr = 0; tr < NPART; tr++) {
         fm6_set_patch(tr, v);
-        fm6_slot[tr] = 0xFFu;
+        fm6_slot[tr] = 0xFFFFu;
     }
 }
 
@@ -358,7 +361,7 @@ static const char *const N_FM6_ALG[] = {"PAT", "1", "2", "3", "4", "5", "6", "7"
 static const char *const N_FM6_PATCH[] = {"F1", "F2", "F3", "F4", "F5", "F6", "F7", "F8", "B1", "B2", "B3", "B4",
                                           "B5", "B6", "B7", "B8", "B9", "B10", "B11", "B12", "B13", "B14", "B15",
                                           "B16", "B17", "B18", "B19", "B20", "B21", "B22", "B23", "B24", "B25",
-                                          "B26", "B27", 0};
+                                          "B26", "B27", DX7_LIB_NAMES, 0};
 _Static_assert(NELEM(N_FM6_PATCH) == FM6_NSLOT + 1u, "a PTCH name per slot");
 
 /* {ALG, FB, MLVL, MRAT, MEG, VMOD, DTUN, PTCH}: the factory patch F1..F8 as it is, DTUN on the pad. The ADSR

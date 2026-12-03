@@ -1,4 +1,4 @@
-SEGMENT 0.8.0 - groovebox à la manette pour R36S (ArkOS)
+SEGMENT 0.9.0 - groovebox à la manette pour R36S (ArkOS)
 ======================================================
 (anciennement SLOOPBOX)
 
@@ -14,6 +14,52 @@ est propre à SEGMENT) :
 - HORTATOR (GPL-3.0) : 4 kits de batterie H.ANALOG, H.TRX, H.EFM, H.MODERN.
 - AMB-1 (charlesvestal/fm1-amb, MPL-2.0) de Charles Vestal : machine ambient
   générative inspirée de Music for Airports.
+- MELODEE (keremimo/melodee, GPL-3.0) de Kerem Kilic : moteurs PROPHET
+  (Prophet-5, les 200 programmes d'usine de Sequential), CZ-1 (les 64 sons
+  d'usine Casio), SID (Commodore 64, 32 presets) et 5 kits de batterie.
+- X0X (charlesvestal/fm1-x0x, GPL-3.0) de Charles Vestal : moteur TB-303
+  (portage d'Open303).
+- FM-106 (PatttF/fm-106, GPL-3.0) : moteur JUNO-106 (émulation KR-106,
+  128 patches d'usine, chorus BBD).
+- Banques DX7 pour le moteur FM6 : les 128 sons d'usine du FM-1
+  (KingParamount/fm1-factory-presets) et 26 banques à thème
+  (mene311/fm1-banks, MIT), soit 960 voix.
+
+NOUVEAU DANS LA 0.9.0
+---------------------
+Beaucoup plus de sons, venus d'autres firmwares du FM-1 :
+- Nouveaux moteurs (page SOUND > ENGINE, après SLICE) :
+  PROPHET  le Prophet-5 de Melodee, avec les 200 programmes d'usine de
+           Sequential (PRESET). Réglages : CUT, RES, TUNE A/B, PW A/B,
+           MIX A/B (décalés par rapport au programme).
+  CZ-1     le Casio CZ-1 de Melodee, ses 64 sons d'usine. Pas de réglages :
+           le son est celui du preset.
+  SID      la puce du Commodore 64 (6581 / 8580), 32 presets ; MODEL,
+           WAVE, PW, CUT, RES, MODE, DRIVE...
+  TB-303   la basse acide de X0X, monophonique, 10 presets. La vélocité
+           au-dessus de 100 fait l'ACCENT ; une note jouée pendant que la
+           précédente est tenue glisse (SLIDE : Y dans le séquenceur, ou
+           VOICE LEGATO). Réglages : CUTOFF, RESO, ENV MOD, DECAY, ACCENT,
+           WAVE (SAW / SQUARE), DRIVE, DRV TYPE (SOFT / RAT).
+  JUNO-106 le Juno de FM-106, 6 voix, ses 128 patches d'usine. Réglages :
+           CUTOFF, RES, ENV, LFO RATE, LFO>DCO, PWM, SUB, CHORUS (OFF, I,
+           II, I+II) ; les lignes ENV ATK/DEC/SUS/REL sont celles du Juno.
+- 5 kits de batterie Melodee sur les pistes batterie (KIT, après CHOP U3) :
+  M.909, SID KIT, SID DIGI, CR-78, FM KIT.
+- FM6 : le réglage PTCH donne maintenant accès à 960 voix DX7 en plus de
+  F1..F8 et B1..B27 : FM1 (les 128 sons d'origine du FM-1), puis SWB
+  (basses synthwave), SWP (pads synthwave), ACD (acid), DRM (percussions),
+  BEL (cloches), PNO (pianos), LEA (leads), ORG (orgues), AMB (ambiances),
+  FNK (basses funk), BRS (cuivres), STR (cordes), VOX (voix), FX, GTR
+  (guitares), PLK (cordes pincées), WND (bois), PRC (percussions), CHP
+  (chiptune), SCI (science-fiction), IND (indus), HIT (stabs), CLV (clavinet),
+  VIB (vibraphones), EBS (basses électro), CHU (orgue d'église).
+  B + gauche/droite avance de 8 en 8.
+- Limites : 8 pistes au plus sur les moteurs et kits Melodee en même temps,
+  4 pistes JUNO-106. PROPHET et JUNO-106 demandent plus de calcul que les
+  autres moteurs : surveille le pourcentage CPU en haut de l'écran si tu en
+  empiles plusieurs. Les effets internes du FM-106 (tape, etc.) sont
+  remplacés par ceux de SEGMENT (le chorus du Juno reste).
 
 NOUVEAU DANS LA 0.8.0
 ---------------------
@@ -351,7 +397,10 @@ Si PortMaster est installé, SEGMENT utilise sa configuration manette.
 
 LICENCES
 --------
-SEGMENT, SLOOP, TONITOR, JIANT, GR!MM, HORTATOR : GPL-3.0 (LICENSE).
+SEGMENT, SLOOP, TONITOR, JIANT, GR!MM, HORTATOR, MELODEE, X0X, FM-106 :
+GPL-3.0 (LICENSE). Programmes d'usine du Prophet-5 : données de Sequential ;
+sons du CZ-1 : données de Casio (fournies avec Melodee). Banques DX7 :
+mene311/fm1-banks (MIT), KingParamount/fm1-factory-presets (capture CC0).
 AMB-1 : MPL-2.0 (third_party/amb1 dans les sources). Le choeur de GR!MM
 utilise des données tirées de VocalSet (CC BY 4.0, Wilkins et al. 2018).
 Licences et crédits de chaque projet : third_party/*/ dans les sources.

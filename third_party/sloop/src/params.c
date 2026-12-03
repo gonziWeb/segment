@@ -70,6 +70,9 @@ static const char *const N_ENGNAME[] = {"ANALOG", "DIGITAL", "PHASE", "LOFI", "S
 #if FELUCCA_SLICE
                                         "SLICE",
 #endif
+                                        "PROPHET", "CZ-1", "SID",   /* SEGMENT: Melodee */
+                                        "TB-303",                   /* SEGMENT: X0X */
+                                        "JUNO-106",                 /* SEGMENT: FM-106 */
 };
 
 #define PD(l, f, mn, mx, df) {l, f, mn, mx, df, 0, 0}

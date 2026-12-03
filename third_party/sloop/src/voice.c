@@ -467,6 +467,8 @@ static void trk_note_on(track_t *t, uint32_t note, uint32_t vel)
         drum_on(note, vel);
         return;
     }
+    if (sbx_mel_note_on(t, note, vel))                  /* SEGMENT: a Melodee engine plays it */
+        return;
     if ((uint32_t)(t - trk) < NPART && note < 128u)
         note_hits[t - trk][note >> 5] |= 1u << (note & 31u);
     if (t->xf_on || t->eng_req != t->engine || t->pold) {   /* engine switch / preset under way: after the fade */
@@ -527,6 +529,7 @@ static void trk_note_off(track_t *t, uint32_t note)
     uint32_t i, k = 0, mode = (uint32_t)t->p[P_VOICE];
     if (is_drum(t))
         return;                                         /* one-shots */
+    sbx_mel_note_off(t, note);                          /* SEGMENT: (and SLOOP's own voices, left from before) */
     strum_cancel(t, note, 0);
     for (i = 0; i < t->xp_n; i++)                       /* not sounding yet (engine switch): forget it */
         if (t->xp_note[i] != note) {
@@ -567,6 +570,7 @@ static void trk_all_off(track_t *t)
 {
     uint32_t i;
     strum_cancel(t, 0, 1);
+    sbx_mel_all_off(t);                                 /* SEGMENT */
     for (i = 0; i < NVOICE; i++) {
         t->v[i].gate = 0;
         t->v[i].stage = t->v[i].active ? 3 : 0;
@@ -879,6 +883,7 @@ static uint32_t track_render(track_t *t, int32_t *out, uint32_t n)
         e->render(t, v, out, n, &m);
         nr++;
     }
+    nr += sbx_mel_render(t, out, n);                    /* SEGMENT: a Melodee engine's part */
     if (fade) {
         for (i = 0; i < 8u; i++)
             t->p[P_E0 + i] = pe_new[i];

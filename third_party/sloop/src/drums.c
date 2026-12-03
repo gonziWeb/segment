@@ -28,15 +28,19 @@
 #include "hz_bridge.h"         /* SLOOPBOX: Hortator's drum models, four kits after SYN1..4 (src/hz_bridge.c) */
 #define DRUM_HZ (DRUM_SYN + DSU_N)
 #define DRUM_CHOP (DRUM_HZ + HZ_NKITS)          /* SLOOPBOX: CHOP U1..U3, a lane per slice of a user slot (SLICE's slices) */
-#define DRUM_KITS (DRUM_CHOP + 3u)
+#define DRUM_MEL (DRUM_CHOP + 3u)              /* SEGMENT: Melodee's kits (909, SID, SID DIGI, CR-78, FM: src/eng_mel.c) */
+#define DRUM_NMEL 5u
+#define DRUM_KITS (DRUM_MEL + DRUM_NMEL)
 static const char *const DRUM_KIT_NAMES[] = {"ACOUSTIC", "DEEP", "TIGHT", "BRIGHT", "DUST", DS_KIT_NAME_LIST,
                                              "USR1", "USR2", "USR3", "USR4", "USR3+4",
                                              "SYN1", "SYN2", "SYN3", "SYN4",
-                                             "H.ANALOG", "H.TRX", "H.EFM", "H.MODERN", "CHOP U1", "CHOP U2", "CHOP U3"};
+                                             "H.ANALOG", "H.TRX", "H.EFM", "H.MODERN", "CHOP U1", "CHOP U2", "CHOP U3",
+                                             "M.909", "SID KIT", "SID DIGI", "CR-78", "FM KIT"};
 static const char *const DRUM_KIT_STYLES[] = {"STUDIO", "SOFT", "PUNCHY", "BRIGHT", "DUSTY", DS_KIT_STYLE_LIST,
                                               "YOUR KIT", "YOUR KIT", "YOUR KIT", "YOUR KIT", "BIG KIT",
                                               "YOUR SYNTH", "YOUR SYNTH", "YOUR SYNTH", "YOUR SYNTH",
-                                              "HORTATOR", "HORTATOR", "HORTATOR", "HORTATOR", "CHOPPED", "CHOPPED", "CHOPPED"};
+                                              "HORTATOR", "HORTATOR", "HORTATOR", "HORTATOR", "CHOPPED", "CHOPPED", "CHOPPED",
+                                              "MELODEE", "MELODEE", "MELODEE", "MELODEE", "MELODEE"};
 _Static_assert(sizeof(DRUM_KIT_NAMES) / sizeof(DRUM_KIT_NAMES[0]) == DRUM_KITS, "a name per kit");
 static uint32_t drum_kit(void) { return (uint32_t)clamp(TDRUM->p[P_E0], 0, DRUM_KITS - 1); }
 #define DRUM_DEFAULT_KIT DRUM_SAMPLED   /* power-on: 808 */
@@ -364,6 +368,10 @@ static void drum_on(uint32_t note, uint32_t vel)
         drums.hits |= (uint16_t)(1u << lane_of_note(note));
     if (note == 35u || note == 36u)
         drums.kick = 1;                             /* (DUCK) */
+    if (kit >= DRUM_MEL) {                          /* SEGMENT: a Melodee kit: its own part plays the GM note */
+        if (!DRUM_CLICK(note)) mel_drum_hit(dk_cur, kit - DRUM_MEL, note, vel);
+        return;
+    }
     if (kit >= DRUM_CHOP) {                         /* SLOOPBOX: a CHOP kit: the lane's slice */
         uint32_t ln = lane_of_note(note), k;
         if (DRUM_CLICK(note))
@@ -509,6 +517,20 @@ static inline void drums_mix(int32_t *ml, int32_t *mr, int32_t *rev, int32_t *dl
             mr[i] += drums.tail;
         }
         drums.tail -= drums.tail / 16 + (drums.tail > 0 ? 1 : drums.tail < 0 ? -1 : 0);
+    }
+    if (drum_kit() < DRUM_MEL) mel_drum_free(dk_cur);   /* SEGMENT: a Melodee kit no more */
+    else {                                      /* SEGMENT: a Melodee kit: its part, as one more voice */
+        uint32_t m = n < CTL ? n : CTL;
+        if (mel_drum_render(dk_cur, ds_buf, m))
+            for (i = 0; i < m; i++) {
+                int32_t s = mulq15(ds_buf[i], mulq15(lvl, 32767 - drums.a0 - (((drums.a1 - drums.a0) * (int32_t)i) >> CTL_LOG2)));
+                if (s > pk || -s > pk) pk = s < 0 ? -s : s;
+                if (mono) { mono[i] += s; continue; }
+                ml[i] += (s * gl) >> 12;
+                mr[i] += (s * gr) >> 12;
+                if (send) rev[i] += mulq15(s, send);
+                if (dsend) dly[i] += mulq15(s, dsend);
+            }
     }
     for (k = 0; k < NDRUM; k++) {               /* synthesised voices: render, then as below */
         voice_t *v = &drums.v[k];

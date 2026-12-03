@@ -67,7 +67,7 @@ UI_SMALL static int ed_fm6_handle(uint32_t cmd, const uint8_t *a, uint32_t n)
             uint8_t v[FP_SIZE + 1u];
             fm6_unpack(a + 2, v);                          /* (every value into its range) */
             fm6_set_patch(a[1], v);
-            fm6_slot[a[1]] = (uint8_t)trk[a[1]].p[P_E7];   /* the part's own patch now, PTCH as it is: fm6_poll keeps
+            fm6_slot[a[1]] = (uint16_t)trk[a[1]].p[P_E7];   /* the part's own patch now, PTCH as it is: fm6_poll keeps
                                                             * it until PTCH turns or a sound loads */
             ui.force = 1;
         } else if (!rc && a[0] == ED_FM6_BANK && a[1] < FM6_BANK_N) {

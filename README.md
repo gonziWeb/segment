@@ -15,7 +15,11 @@ SEGMENT s'appelait auparavant SloopBox. Le son vient du firmware [SLOOP](https:/
   - JIANT : ANIMAL ;
   - GR!MM : CHOIR ;
   - HORTATOR : 4 kits de batterie ;
-  - AMB-1 : un jardin ambient génératif, sur une piste à part.
+  - AMB-1 : un jardin ambient génératif, sur une piste à part ;
+  - MELODEE : PROPHET (Prophet-5, 200 programmes d'usine), CZ-1 (64 sons Casio), SID (Commodore 64) et 5 kits de batterie (909, SID, SID DIGI, CR-78, FM) ;
+  - X0X : TB-303 (portage d'Open303) ;
+  - FM-106 : JUNO-106 (128 patches d'usine, chorus BBD) ;
+  - 960 voix DX7 pour le moteur FM6 (sons d'usine du FM-1 et 26 banques à thème).
 - **Écran FX** : les 27 effets punch-in de SLOOP, façon Pocket Operator.
 - **Samples** : tes `.wav` depuis la carte SD, en instruments, en kits ou en breaks à découper (CHOP), avec les coupes détectées automatiquement ou placées à la main. Un break se joue aussi depuis une piste batterie (kits CHOP).
 - **Écran AMB-1** inspiré de son écran sur le FM-1, **réglage des boutons** intégré, 8 emplacements de projet et sauvegarde automatique.
@@ -49,7 +53,7 @@ Les tests (son des moteurs, samples, chop, punch-in…) sont dans `tests/`. Ce s
 
 | Dossier | Contenu |
 |---|---|
-| `src/` | l'application (`main.c` : interface SDL2), le moteur (`engine.c` + `sb_inst.c`), les ponts vers AMB-1, Tonitor et Hortator, le chargeur de samples |
+| `src/` | l'application (`main.c` : interface SDL2), le moteur (`engine.c` + `sb_inst.c`), les ponts vers AMB-1, Tonitor, Hortator, Melodee, FM-106 et la 303 de X0X, le chargeur de samples |
 | `third_party/` | les sources des firmwares utilisés, chacune avec sa licence (SLOOP est modifié : voir les commentaires `SLOOPBOX`) |
 | `port/` | le lanceur ArkOS (`Segment.sh`), la configuration et le mode d'emploi |
 | `tests/` | les tests |
@@ -62,6 +66,8 @@ SEGMENT est sous **GPL-3.0** (voir `LICENSE`).
 - **SLOOP** (isod89), basé sur **Felucca** de Leo Kuroshita / Hügelton Instruments : GPL-3.0
 - **TONITOR**, **JIANT**, **GR!MM**, **HORTATOR** : GPL-3.0. Le chœur de GR!MM utilise des données de **VocalSet** (CC BY 4.0, Wilkins et al. 2018)
 - **AMB-1** de Charles Vestal : MPL-2.0
+- **MELODEE** (Kerem Kilic), **X0X** (Charles Vestal), **FM-106** (PatttF) : GPL-3.0. Programmes du Prophet-5 : données de Sequential ; sons du CZ-1 : données de Casio (fournies avec Melodee)
+- Banques DX7 : mene311/fm1-banks (MIT), KingParamount/fm1-factory-presets (capture CC0)
 - Polices : **DejaVu Sans Mono** (licence DejaVu), **Silkscreen** (SIL OFL 1.1)
 
 Les licences et crédits détaillés de chaque projet sont dans `third_party/*/`.

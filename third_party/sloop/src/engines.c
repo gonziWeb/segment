@@ -37,6 +37,9 @@ static uint32_t uni_turns(uint32_t r, int32_t p16, int32_t d16)
 #include "eng_phys.c"           /* PHYS: physical models, from Felucca 1.0 (DaisySP, Rings: MIT); SLOOP 2.5 */
 #include "eng_noise.c"          /* NOISE: from Felucca 1.0; SLOOP 2.5 */
 #include "eng_ext.c"            /* SLOOPBOX: the other firmwares' engines (src/eng_ext.c) */
+#include "eng_mel.c"            /* SEGMENT: Melodee's PROPHET, CZ-1, SID (src/eng_mel.c) */
+#include "eng_303.c"            /* SEGMENT: X0X's TB-303 (src/eng_303.c) */
+#include "eng_j106.c"           /* SEGMENT: FM-106's JUNO-106 (src/eng_j106.c) */
 
 typedef union {
     gr_part_t grain;
@@ -101,6 +104,9 @@ static const engine_t *const ENGINES[NENGINES] = {&ENG_ANALOG, &ENG_DIGITAL, &EN
 #if FELUCCA_SLICE
                                                     &ENG_SLICE,                                           /* SLOOPBOX: last */
 #endif
+                                                    &ENG_MEL[0], &ENG_MEL[1], &ENG_MEL[2],               /* SEGMENT: Melodee */
+                                                    &ENG_303,                                             /* SEGMENT: X0X */
+                                                    &ENG_J106,                                            /* SEGMENT: FM-106 */
 };
 _Static_assert(ENGI_FM6 == 9u, "ENGINES[ENGI_FM6] is FM6");
 _Static_assert(ENGI_GRAIN == 8u && ENGI_PHYS == 10u && ENGI_NOISE == 11u && ENGI_SLICE == 12u + SBX_NEXT, "ENGINES[] order");
