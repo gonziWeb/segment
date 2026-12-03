@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<gameList>
+  <game>
+    <path>./Segment.sh</path>
+    <name>SEGMENT</name>
+    <desc>A gamepad groovebox: a 16-track step sequencer (12 synths, 4 drum kits) on the SLOOP engine from the M-VAVE FM-1, with engines from Tonitor, JIANT, GR!MM and Hortator, and the AMB-1 generative ambient garden. Punch-in effects, your own WAV samples and break chopping, in a Game &amp; Watch style LCD look.</desc>
+    <releasedate>20261203T000000</releasedate>
+    <developer>gonziWeb (SLOOP: isod89, Felucca: Hugelton Instruments)</developer>
+    <publisher>Open source (GPL-3.0)</publisher>
+    <genre>Music</genre>
+    <image>./segment/screenshot.png</image>
+  </game>
+</gameList>
