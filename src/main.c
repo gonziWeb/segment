@@ -46,7 +46,7 @@
 
 #define SW 640
 #define SH 480
-#define APP_VERSION "0.7.1"
+#define APP_VERSION "0.7.2"
 
 /* ------------------------------------------------------------------ colours --- */
 typedef struct { uint8_t r, g, b; } rgb_t;
@@ -541,8 +541,10 @@ static void render_chunk(int16_t *out)
         out[j] = (int16_t)x;
     }
 }
+static volatile Uint32 audio_cb_t;               /* the audio callback's last run (a lost output: reopened) */
 static void audio_cb(void *u, Uint8 *stream, int len)
 {
+    audio_cb_t = SDL_GetTicks();
     static int16_t out[CHUNK * 2];
     static int have = 0;
     int16_t *dst = (int16_t *)stream;
@@ -1880,6 +1882,30 @@ static void live_input(int b, int ev)
     if (ui.live_rec && !pl && !ui.live_down) move_step(ph, 1);   /* step entry: the next step */
 }
 
+static SDL_AudioSpec audio_want;
+static int rk817_card(void);
+static void audio_open(int console)              /* the output: the system's (the console's own when asked, or when the
+                                                  * system's fails: a USB keyboard can make the system's default a card
+                                                  * with no output, the MPK Mini shows as a USB "sound card") */
+{
+    SDL_AudioSpec have;
+    int rc = rk817_card();
+    char dv[32];
+    if (adev) { SDL_CloseAudioDevice(adev); adev = 0; }
+    if (console && rc >= 0) { snprintf(dv, sizeof dv, "plughw:%d,0", rc); setenv("AUDIODEV", dv, 1); }
+    adev = SDL_OpenAudioDevice(0, 0, &audio_want, &have, 0);
+    if (!adev && rc >= 0 && !console) {
+        fprintf(stderr, "audio: the default output failed (%s), the console's own instead\n", SDL_GetError());
+        snprintf(dv, sizeof dv, "plughw:%d,0", rc);
+        setenv("AUDIODEV", dv, 1);
+        adev = SDL_OpenAudioDevice(0, 0, &audio_want, &have, 0);
+    }
+    if (!adev) { fprintf(stderr, "audio: %s\n", SDL_GetError()); return; }
+    fprintf(stderr, "audio: %s, device %s, %d Hz, %d ch, %d frames\n", SDL_GetCurrentAudioDriver(),
+            getenv("AUDIODEV") ? getenv("AUDIODEV") : "default", have.freq, have.channels, have.samples);
+    audio_cb_t = SDL_GetTicks();
+    SDL_PauseAudioDevice(adev, 0);
+}
 /* ---- the system volume (the console's volume buttons, ArkOS's ALSA mixer): read with amixer, by a thread */
 static volatile int sys_vol = -1;
 static volatile Uint32 sys_vol_t;                /* when it last changed (the header's meter pops up) */
@@ -1931,6 +1957,7 @@ static volatile int midi_on;                     /* a MIDI device is open */
 static char midi_name[48];
 static volatile int midi_toast_req;              /* (the thread asks the UI to show midi_name) */
 static int midi_held[128], midi_start[128], midi_ph[128], midi_down;
+static volatile Uint32 midi_lane_t[16];         /* (LIVE: the pads lit as they are hit) */
 static void sbx_midi_note(int note, int vel)         /* (audio locked) */
 {
     int ph = CP();
@@ -1943,6 +1970,7 @@ static void sbx_midi_note(int note, int vel)         /* (audio locked) */
             int lane = note >= 36 && note < 36 + DRUM_LANES ? note - 36 : note % DRUM_LANES;
             ph_api(ph)->drum_hit(ph_k(ph), (uint32_t)lane, (uint32_t)vel);
             ui.lane[ph] = lane;
+            midi_lane_t[lane & 15] = SDL_GetTicks() | 1;
             if (ui.live_rec) {
                 int st = pl ? pos : ui.step[ph];
                 if (!dstep_has(&t->dstep[st], (uint32_t)lane)) dstep_set(&t->dstep[st], (uint32_t)lane, vel > 110 ? LV_HARD : LV_NORM, 0);
@@ -3331,20 +3359,61 @@ static void draw_live(void)
     static const char *const DN[7] = {"kick", "snare", "clap", "hat", "open", "rim", "tom"};
     char nm[7][12];
     for (int i = 0; i < 7; i++) { if (drm) strcpy(nm[i], DN[i]); else note_name(nm[i], live_degree_note(t, i)); }
+    if (midi_on && !drm) {                       /* a MIDI keyboard: a piano, the keys held lit */
+        static int base[NPHYS];
+        int lo = 128, hi = -1;
+        for (int n = 0; n < 128; n++) if (midi_held[n] && midi_ph[n] == ph) { lo = n < lo ? n : lo; hi = n > hi ? n : hi; }
+        if (!base[ph]) base[ph] = 48;
+        if (hi >= 0 && (lo < base[ph] || hi >= base[ph] + 36)) base[ph] = iclamp((lo / 12) * 12 - (hi - lo > 24 ? 0 : 12), 0, 92);
+        const int x0 = 12, y0 = 96, ww = 29, wh = 150, bw = 18, bh = 94;
+        static const int WH[7] = {0, 2, 4, 5, 7, 9, 11};
+        for (int w = 0; w < 21; w++) {
+            int n = base[ph] + (w / 7) * 12 + WH[w % 7], on = n < 128 && midi_held[n] && midi_ph[n] == ph;
+            fill(x0 + w * ww, y0, ww - 2, wh, on ? tc : C_PANEL);
+            if (w % 7 == 0) { char nn[8]; note_name(nn, n); text_c(x0 + w * ww + ww / 2 - 1, y0 + wh - 22, nn, on ? C_BG : C_DIM, 0); }
+        }
+        for (int w = 0; w < 21; w++) {
+            int pc = WH[w % 7];
+            if (pc == 4 || pc == 11) continue;
+            int n = base[ph] + (w / 7) * 12 + pc + 1, on = n < 128 && midi_held[n] && midi_ph[n] == ph;
+            fill(x0 + w * ww + ww - bw / 2 - 1, y0, bw, bh, on ? mix(tc, C_TXT, 90) : C_TXT);
+        }
+        char held_s[96] = "";
+        int nh = 0;
+        for (int n = 0; n < 128 && nh < 8; n++)
+            if (midi_held[n] && midi_ph[n] == ph) { char nn[8]; note_name(nn, n); strcat(held_s, nn); strcat(held_s, " "); nh++; }
+        snprintf(s, sizeof s, "MIDI  %.30s", midi_name);
+        text_at(12, 264, s, C_GREEN, 0);
+        text_r(SW - 12, 264, nh ? held_s : "play the keys", nh ? C_TXT : C_DIM, 0);
+    } else if (midi_on && drm) {                 /* the pads: the lanes, lit as they are hit */
+        for (int l = 0; l < 16; l++) {
+            int x = 12 + (l % 8) * 77, y = 100 + (l / 8) * 78, on = midi_lane_t[l] && (Sint32)(now_ms - midi_lane_t[l]) < 160;
+            fill(x, y, 72, 70, on ? tc : C_PANEL);
+            frame(x, y, 72, 70, C_GRID2);
+            char ln[12];
+            sprintf(ln, "%d", l + 1);
+            text_at(x + 4, y + 3, ln, on ? C_BG : C_DIM, 0);
+            text_c(x + 36, y + 30, LANE_SHORT[l], on ? C_BG : C_TXT, 0);
+        }
+        snprintf(s, sizeof s, "MIDI  %.30s  (notes C2.. = lanes 1..16)", midi_name);
+        text_at(12, 264, s, C_GREEN, 0);
+    }
     /* the d-pad (LEFT UP RIGHT DOWN = 1 2 3 4) and the face buttons (Y X A = 5 6 7, B = REC) */
     const int cx = 170, cy = 210, q = 52;
     struct { int b, x, y; } P[8] = {{B_LEFT, cx - q, cy}, {B_UP, cx, cy - q}, {B_RIGHT, cx + q, cy}, {B_DOWN, cx, cy + q},
                                     {B_Y, 470 - q, cy}, {B_X, 470, cy - q}, {B_A, 470 + q, cy}, {B_B, 470, cy + q}};
-    for (int k = 0; k < 8; k++) {
+    for (int k = 0; k < 8 && !midi_on; k++) {
         int x = P[k].x - 24, y = P[k].y - 22, on = held(P[k].b);
         rgb_t bg = k == 7 ? (ui.live_rec ? C_RED : C_GRID2) : on ? tc : mix(C_PANEL, tc, 60);
         fill(x, y, 48, 44, bg);
         if (k < 7) { char d[4]; sprintf(d, "%d", k + 1); text_at(x + 3, y + 1, d, on ? C_BG : C_DIM, 0); }
         text_c(P[k].x, y + 15, k == 7 ? "REC" : nm[k], on ? C_BG : C_TXT, 0);
     }
-    fill(cx - 4, cy - 4, 8, 8, C_GRID2);
-    text_c(cx, cy + q + 28, "d-pad", C_DIM, 0);
-    text_c(470, cy + q + 28, "Y X A  (B: rec)", C_DIM, 0);
+    if (!midi_on) {
+        fill(cx - 4, cy - 4, 8, 8, C_GRID2);
+        text_c(cx, cy + q + 28, "d-pad", C_DIM, 0);
+        text_c(470, cy + q + 28, "Y X A  (B: rec)", C_DIM, 0);
+    }
     /* the pattern as it plays */
     int len = (int)trk_len(t), page = (pos >= 0 ? pos : ui.step[ph]) / 16;
     for (int i = 0; i < 16; i++) {
@@ -3357,7 +3426,7 @@ static void draw_live(void)
     }
     draw_info(ui.live_rec ? (playing() ? "recording: notes go in as you hold them" : "step entry: each note (or chord) takes a step")
                           : "REC off: just play");
-    if (midi_on) { char m[80]; snprintf(m, sizeof m, "MIDI: %.40s", midi_name); text_r(SW - 8, SH - 64, m, C_GREEN, 0); }
+
     if (drm) draw_footer2("LEFT UP RIGHT DOWN Y X A: kick snare clap hat open rim tom",
                           "B rec on/off  START play  L1/R1 track  SEL+L2/R2 undo/redo");
     else draw_footer2("LEFT UP RIGHT DOWN Y X A: the 7 notes of the scale (several: a chord)",
@@ -3579,6 +3648,7 @@ int main(int argc, char **argv)
         if (demo) { ui.step[0] = 8; ui.note[1] = 60; ui.top[1] = 70; ui.step[NPART] = 4; ui.lane[NPART] = 3; }
         if (keys) run_keys(keys);
         ext_poll_all();
+        if (getenv("SLOOPBOX_FAKEMIDI")) { midi_on = 1; strcpy(midi_name, "AKAI MPK Mini Mk II"); for (const char *q = getenv("SLOOPBOX_FAKEMIDI"); *q; ) { int n = (int)strtol(q, (char **)&q, 10); if (n > 0 && n < 128) { midi_held[n] = 1; midi_ph[n] = CP(); if (n < 52) midi_lane_t[n - 36] = SDL_GetTicks() | 1; } while (*q == ',') q++; } }   /* (test hook) */
         if (getenv("SLOOPBOX_VOL")) { sys_vol = atoi(getenv("SLOOPBOX_VOL")); sys_vol_t = SDL_GetTicks() | 1; }   /* (test hook) */
         if (getenv("SLOOPBOX_HELP")) { bmask[B_SEL] = 1; ui.sel_used = 0; ui.sel_t = 0; SDL_Delay(500); }
         draw();
@@ -3589,32 +3659,13 @@ int main(int argc, char **argv)
     }
 
     threads_start();
-    SDL_AudioSpec want = {0}, have;
-    want.freq = SB_FS;
-    want.format = AUDIO_S16SYS;
-    want.channels = 2;
-    want.samples = 512;
-    want.callback = audio_cb;
-    {   /* the output: the system's (or the console's own when asked), else the console's own (a USB keyboard can make
-         * the system's default a card with no output: the MPK Mini shows as a USB "sound card") */
-        int rc = rk817_card();
-        char dv[32];
-        if (audio_out_cfg == 1 && rc >= 0 && !getenv("AUDIODEV")) { snprintf(dv, sizeof dv, "plughw:%d,0", rc); setenv("AUDIODEV", dv, 1); }
-        adev = SDL_OpenAudioDevice(0, 0, &want, &have, 0);
-        if (!adev && rc >= 0) {
-            fprintf(stderr, "audio: the default output failed (%s), the console's own instead\n", SDL_GetError());
-            snprintf(dv, sizeof dv, "plughw:%d,0", rc);
-            setenv("AUDIODEV", dv, 1);
-            adev = SDL_OpenAudioDevice(0, 0, &want, &have, 0);
-        }
-        if (!adev) fprintf(stderr, "audio: %s\n", SDL_GetError());
-        else {
-            fprintf(stderr, "audio: %s, device %s, %d Hz, %d ch, %d frames\n", SDL_GetCurrentAudioDriver(),
-                    getenv("AUDIODEV") ? getenv("AUDIODEV") : "default", have.freq, have.channels, have.samples);
-            SDL_PauseAudioDevice(adev, 0);
-        }
-        system("echo '--- asound'; cat /proc/asound/cards; cat /etc/asound.conf ~/.asoundrc 2>/dev/null | head -40 >&2");
-    }
+    audio_want.freq = SB_FS;
+    audio_want.format = AUDIO_S16SYS;
+    audio_want.channels = 2;
+    audio_want.samples = 512;
+    audio_want.callback = audio_cb;
+    audio_open(audio_out_cfg == 1);
+    system("echo '--- asound'; cat /proc/asound/cards; cat /etc/asound.conf ~/.asoundrc 2>/dev/null | head -40 >&2");
 
     { pthread_t mt; pthread_create(&mt, 0, midi_thread, 0); pthread_detach(mt); }   /* USB MIDI in */
     { pthread_t vt; pthread_create(&vt, 0, vol_thread, 0); pthread_detach(vt); }    /* the system volume */
@@ -3633,6 +3684,9 @@ int main(int argc, char **argv)
         while (SDL_PollEvent(&e)) {
             switch (e.type) {
             case SDL_QUIT: ui.quit = 1; break;
+            case SDL_AUDIODEVICEREMOVED:
+                if (!e.adevice.iscapture && e.adevice.which == adev) { fprintf(stderr, "audio: output removed\n"); audio_open(1); toast("AUDIO: THE CONSOLE'S OUTPUT"); }
+                break;
             case SDL_KEYDOWN:
                 if (ui.bsetup) { ui.bsetup = 0; toast("BUTTON SETUP CANCELLED"); break; }
                 if (e.key.keysym.sym == SDLK_ESCAPE) ui.quit = 1;
@@ -3688,6 +3742,11 @@ int main(int argc, char **argv)
         }
         repeat_poll();
         ext_poll();
+        if (adev && audio_cb_t && SDL_GetTicks() - audio_cb_t > 1500) {   /* the output went (a USB device plugged): again */
+            fprintf(stderr, "audio: the output stopped, reopening the console's own\n");
+            audio_open(1);
+            toast("AUDIO: THE CONSOLE'S OUTPUT");
+        }
         if (midi_toast_req) {
             char m[80];
             snprintf(m, sizeof m, midi_toast_req == 1 ? "MIDI: %s" : "MIDI: %s unplugged", midi_name);

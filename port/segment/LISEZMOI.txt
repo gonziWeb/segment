@@ -1,4 +1,4 @@
-SEGMENT 0.7.1 - groovebox à la manette pour R36S (ArkOS)
+SEGMENT 0.7.2 - groovebox à la manette pour R36S (ArkOS)
 ======================================================
 (anciennement SLOOPBOX)
 
@@ -14,6 +14,14 @@ est propre à SEGMENT) :
 - HORTATOR (GPL-3.0) : 4 kits de batterie H.ANALOG, H.TRX, H.EFM, H.MODERN.
 - AMB-1 (charlesvestal/fm1-amb, MPL-2.0) de Charles Vestal : machine ambient
   générative inspirée de Music for Airports.
+
+NOUVEAU DANS LA 0.7.2
+---------------------
+- Clavier MIDI branché : l'écran LIVE montre un piano de 3 octaves (les
+  touches jouées s'allument, les notes tenues sont écrites), ou 16 pads sur
+  une piste batterie.
+- Si la sortie son se coupe (un appareil USB branché en cours de route),
+  SEGMENT la rouvre tout seul sur la sortie de la console.
 
 NOUVEAU DANS LA 0.7.1
 ---------------------
