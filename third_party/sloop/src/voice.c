@@ -456,8 +456,8 @@ static volatile uint8_t vis_hit, vis_kick_hit, vis_note[NTRK];
 static void trk_note_on(track_t *t, uint32_t note, uint32_t vel)
 {
     uint32_t any = 0, i, mode = (uint32_t)t->p[P_VOICE];
-    if (trk_silent(t))
-        return;                                         /* MUTE, or another track soloed */
+    if (trk_silent(t) || (sbx_local_off >> ((uint32_t)(t - trk) % NTRK) & 1u))
+        return;                                         /* MUTE, or another track soloed (SLOOPBOX: or SOUND OFF: MIDI only) */
     vis_hit |= (uint8_t)(1u << ((uint32_t)(t - trk) & 3u));
     vis_note[(uint32_t)(t - trk) & 3u] = (uint8_t)note;
     if (is_drum(t)) {                                   /* the drum track: GM drums (drums.c) */

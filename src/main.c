@@ -46,7 +46,7 @@
 
 #define SW 640
 #define SH 480
-#define APP_VERSION "0.7.3"
+#define APP_VERSION "0.8.0"
 
 /* ------------------------------------------------------------------ colours --- */
 typedef struct { uint8_t r, g, b; } rgb_t;
@@ -280,6 +280,11 @@ static void tr_label(char *o, int i)           /* "S1", "D2", "AMB" */
 }
 static void tr_sound_name(char *o, int ph, int maxc)
 {
+    if (ph_type(ph) != TT_AMB) {
+        int ch, lo;
+        ph_api(ph)->get_midi(ph_k(ph), &ch, &lo);
+        if (ch && !lo) { snprintf(o, 40, "MIDI %d", ch); return; }
+    }
     if (ph_type(ph) == TT_AMB) snprintf(o, 40, "%s", ab_piece_name(ab_piece_cur()));
     else if (ph_type(ph) == TT_DRM) snprintf(o, 40, "%s", DRUM_KIT_NAMES[kit_of(ph)]);
     else {
@@ -485,6 +490,18 @@ static int worker(void *arg)
     }
     return 0;
 }
+/* MIDI OUT on the host: the packets with when to send them, written by a thread to every USB MIDI port that takes them */
+static Uint32 splash_until;                      /* the start screen, until then */
+static int midi_out_delay = 25;                  /* ms (segment.cfg midi_out_delay): the external gear in time with the console */
+static struct { uint32_t pkt; Uint32 due; } mo_host[1024];
+static volatile uint32_t mo_hw, mo_hr;
+static void mo_host_push(uint32_t pkt, Uint32 due)
+{
+    if (mo_hw - mo_hr >= 1024u) return;
+    mo_host[mo_hw % 1024u].pkt = pkt;
+    mo_host[mo_hw % 1024u].due = due;
+    __atomic_store_n(&mo_hw, mo_hw + 1u, __ATOMIC_RELEASE);
+}
 static void render_chunk(int16_t *out)
 {
     static int16_t ab[CHUNK * 2];
@@ -511,6 +528,11 @@ static void render_chunk(int16_t *out)
         if (chain_on && chain_bars_left < 0) chain_bars_left = pat_bars();
         uint64_t u0 = clk_units();
         IN[0]->render(ibuf[0] + b * SB_CTL * 2);
+        {   /* MIDI OUT: what the block sent, stamped for when its sound will be heard (the audio's latency) */
+            uint32_t pkt;
+            Uint32 due = SDL_GetTicks() + (Uint32)midi_out_delay + (Uint32)(b * SB_CTL * 1000 / SB_FS);
+            while (IN[0]->midi_out_pop(&pkt)) mo_host_push(pkt, due);
+        }
         uint64_t u1 = clk_units();
         plan_ticks[b] = (uint8_t)(pl && u1 > u0 ? (u1 * 24u / BEAT_U - u0 * 24u / BEAT_U) : 0);
     }
@@ -608,6 +630,7 @@ static void tr_remove(int i)                    /* (audio locked) */
     ntr--;
     if (ph == PH_AMB) { amb_active = 0; ab_panic(); }
     else {
+        ph_api(ph)->set_midi(ph_k(ph), 0, 1);
         ph_api(ph)->sclear(ph_k(ph));
         for (int p = 0; p < NPAT; p++) {         /* gone from every pattern */
             trkpat_t *t = &pats[p].t[ph];
@@ -689,6 +712,9 @@ static int proj_save(const char *path)
     uint32_t sm = 0x4C504D53u;                  /* "SMPL": the user samples, by their names in samples/ */
     fwrite(&sm, 4, 1, f);
     fwrite(slot_name, sizeof slot_name, 1, f);
+    uint32_t mm = 0x4F44494Du;                  /* "MIDO": each track's MIDI OUT channel and own sound */
+    uint8_t mch[NPHYS], mlo[NPHYS];
+    for (int ph = 0; ph < NPHYS; ph++) { int c, l; ph_api(ph)->get_midi(ph_k(ph), &c, &l); mch[ph] = (uint8_t)c; mlo[ph] = (uint8_t)l; }
     uint32_t cm = 0x504F4843u;                  /* "CHOP": the slices placed by hand, per slot */
     fwrite(&cm, 4, 1, f);
     for (int u = 0; u < 3; u++) {
@@ -697,6 +723,9 @@ static int proj_save(const char *path)
         fwrite(&n, 4, 1, f);
         fwrite(pos, sizeof pos, 1, f);
     }
+    fwrite(&mm, 4, 1, f);
+    fwrite(mch, sizeof mch, 1, f);
+    fwrite(mlo, sizeof mlo, 1, f);
     unlock();
     fclose(f);
     return 1;
@@ -727,6 +756,9 @@ static int proj_load(const char *path)
     uint32_t cm = 0;
     int have_ch = have_sn && fread(&cm, 4, 1, f) == 1 && cm == 0x504F4843u;
     for (int u = 0; u < 3 && have_ch; u++) have_ch = fread(&cn[u], 4, 1, f) == 1 && fread(cpos[u], sizeof cpos[u], 1, f) == 1;
+    static uint8_t mch[NPHYS], mlo[NPHYS];
+    uint32_t mm = 0;
+    int have_mo = have_ch && fread(&mm, 4, 1, f) == 1 && mm == 0x4F44494Du && fread(mch, sizeof mch, 1, f) == 1 && fread(mlo, sizeof mlo, 1, f) == 1;
     fclose(f);
     if (!ok || misc[1] < 1 || misc[1] > MAXTR) return 0;
     lock();
@@ -759,6 +791,7 @@ static int proj_load(const char *path)
     for (int i = 0; i < ab_nparams() && i < AB_MAXP; i++) ab_set(i, ap[i]);
     ab_pool((uint32_t)misc[7]);
     ab_set(ab_param_id(AB_TEMPO), g_get(G_BPM));
+    for (int ph = 0; ph < NPHYS; ph++) ph_api(ph)->set_midi(ph_k(ph), have_mo ? mch[ph] : 0, have_mo ? mlo[ph] : 1);
     mutes_apply();
     unlock();
     for (int k = 0; k < 4 && have_sn; k++) {    /* the project's samples (from samples/ again) */
@@ -831,6 +864,7 @@ static void btn_set(int b, int src, int down)
     int was = bmask[b] != 0;
     if (down) bmask[b] |= (uint8_t)src; else bmask[b] &= (uint8_t)~src;
     int is = bmask[b] != 0;
+    if (is && !was && splash_until && (Sint32)(splash_until - SDL_GetTicks()) > 0) { splash_until = 0; return; }   /* (the start screen) */
     if (is == was) return;                      /* nothing pressed or let go (the sticks send motion all the time):
                                                  * never take the audio lock for it */
     lock();                                     /* (a recursive mutex: the handlers may lock again) */
@@ -873,6 +907,7 @@ static void cfg_load(void)
             for (int i = 0; i < 4; i++) if (k[4] == FN[i] && !k[5]) { face_map[v] = FB[i]; face_cfg = 1; }
         }
         if (!strcmp(k, "audio_out")) audio_out_cfg = v;
+        if (!strcmp(k, "midi_out_delay")) midi_out_delay = iclamp(v, 0, 200);
         if (!strcmp(k, "buttons_set") && v) face_cfg = 1;
         if (!strcmp(k, "audio_cores") && !getenv("SLOOPBOX_CORES")) { char c[16]; snprintf(c, sizeof c, "%d", v); setenv("SLOOPBOX_CORES", c, 1); }
         for (int b = 0; b < B_N; b++) {
@@ -1166,9 +1201,11 @@ typedef struct { const char *sec; int id; } prow_t;   /* id: P_*, -1 ENGINE, -2 
 #define R_ENGINE (-1)
 #define R_PRESET (-2)
 #define R_MASTER (-3)
+#define R_MIDICH (-4)                        /* the track's MIDI OUT channel */
+#define R_LOCAL (-5)                         /* its own sound on / off (off: a MIDI track) */
 #define R_G(g) (-100 - (g))
 static const prow_t SYN_ROWS[] = {
-    {"SND", R_ENGINE}, {"SND", R_PRESET},
+    {"MIDI", R_MIDICH}, {"MIDI", R_LOCAL}, {"SND", R_ENGINE}, {"SND", R_PRESET},
     {"ENG", P_E0}, {"ENG", P_E1}, {"ENG", P_E2}, {"ENG", P_E3}, {"ENG", P_E4}, {"ENG", P_E5}, {"ENG", P_E6}, {"ENG", P_E7},
     {"ENV", P_ATK}, {"ENV", P_DEC}, {"ENV", P_SUS}, {"ENV", P_REL}, {"ENV>", P_ED_FLT}, {"ENV>", P_ED_PIT}, {"ENV>", P_ED_SHP},
     {"ENV", P_ESYNC},
@@ -1185,7 +1222,7 @@ static const prow_t SYN_ROWS[] = {
     {"MIX", P_LEVEL}, {"MIX", P_PAN},
 };
 static const prow_t DRM_ROWS[] = {
-    {"KIT", P_E0}, {"DRUM", R_G(G_DRLVL)}, {"DRUM", R_G(G_DRREV)}, {"DRUM", R_G(G_DRDLY)},
+    {"MIDI", R_MIDICH}, {"MIDI", R_LOCAL}, {"KIT", P_E0}, {"DRUM", R_G(G_DRLVL)}, {"DRUM", R_G(G_DRREV)}, {"DRUM", R_G(G_DRDLY)},
     {"SEQ", P_SLEN}, {"SEQ", P_SDIV}, {"SEQ", P_SSWING}, {"SEQ", P_SGATE},
 };
 static const prow_t GL_ROWS[] = {
@@ -1246,6 +1283,8 @@ static void row_label(char *o, int ph, const prow_t *r)
 {
     if (r->id == R_ENGINE) { strcpy(o, "ENGINE"); return; }
     if (r->id == R_PRESET) { strcpy(o, "PRESET"); return; }
+    if (r->id == R_MIDICH) { strcpy(o, "MIDI OUT"); return; }
+    if (r->id == R_LOCAL) { strcpy(o, "SOUND"); return; }
     const param_desc_t *d = row_desc(ph, r->id);
     if (!strcmp(r->sec, "ENG") || !strcmp(r->sec, "KIT")) snprintf(o, 32, "%s", d->label);
     else snprintf(o, 32, "%s %s", r->sec, d->label);
@@ -1253,6 +1292,13 @@ static void row_label(char *o, int ph, const prow_t *r)
 static void row_value(char *o, int ph, const prow_t *r)
 {
     const track_t *t = PT(ph);
+    if (r->id == R_MIDICH || r->id == R_LOCAL) {
+        int ch, lo;
+        ph_api(ph)->get_midi(ph_k(ph), &ch, &lo);
+        if (r->id == R_MIDICH) { if (ch) snprintf(o, 32, "CH %d", ch); else strcpy(o, "OFF"); }
+        else strcpy(o, lo ? "ON" : "OFF (MIDI only)");
+        return;
+    }
     if (r->id == R_ENGINE) { snprintf(o, 32, "%s", N_ENGNAME[t->eng_req % NENGINES]); return; }
     if (r->id == R_PRESET) {
         const engine_t *e = ENGINES[t->eng_req % NENGINES];
@@ -1265,6 +1311,16 @@ static void row_turn(int ph, const prow_t *r, int steps)
 {
     lock();
     const track_t *t = PT(ph);
+    if (r->id == R_MIDICH || r->id == R_LOCAL) {
+        int ch, lo;
+        ph_api(ph)->get_midi(ph_k(ph), &ch, &lo);
+        if (r->id == R_MIDICH) ch = iclamp(ch + (steps > 0 ? 1 : -1), 0, 16);
+        else lo = steps > 0;
+        ph_api(ph)->set_midi(ph_k(ph), ch, lo);
+        unlock();
+        ui.dirty = 1;
+        return;
+    }
     if (r->id == R_ENGINE) {
         int e = ((int)t->eng_req + (steps > 0 ? 1 : -1) + NENGINES) % NENGINES;
         ph_api(ph)->set_engine(ph_k(ph), (uint32_t)e);
@@ -2150,6 +2206,42 @@ static int midi_open(char *name, int nlen)       /* the first raw MIDI port ther
         }
     return -1;
 }
+static volatile int midi_out_n;                  /* ports MIDI OUT goes to */
+static void *midi_out_thread(void *arg)            /* MIDI OUT: due packets to every raw MIDI port open for writing */
+{
+    (void)arg;
+    int fds[16], nfd = 0;
+    Uint32 scan = 0;
+    for (;;) {
+        Uint32 now = SDL_GetTicks();
+        if ((Sint32)(now - scan) >= 0) {           /* (re)scan the ports every 2 s */
+            for (int i = 0; i < nfd; i++) close(fds[i]);
+            nfd = 0;
+            const char *fix = getenv("SLOOPBOX_MIDI_OUT");
+            if (fix) { int fd = open(fix, O_WRONLY | O_NONBLOCK); if (fd >= 0) fds[nfd++] = fd; }
+            else
+                for (int c = 0; c < 8; c++)
+                    for (int dv = 0; dv < 4 && nfd < 16; dv++) {
+                        char p[64];
+                        snprintf(p, sizeof p, "/dev/snd/midiC%dD%d", c, dv);
+                        int fd = open(p, O_WRONLY | O_NONBLOCK);
+                        if (fd >= 0) fds[nfd++] = fd;
+                    }
+            midi_out_n = nfd;
+            scan = now + 2000;
+        }
+        while (__atomic_load_n(&mo_hw, __ATOMIC_ACQUIRE) != mo_hr && (Sint32)(now - mo_host[mo_hr % 1024u].due) >= 0) {
+            uint32_t pkt = mo_host[mo_hr % 1024u].pkt;
+            mo_hr++;
+            uint8_t m[3] = {(uint8_t)(pkt >> 8), (uint8_t)(pkt >> 16), (uint8_t)(pkt >> 24)};
+            int cin = pkt & 15, len = cin == 0x8 || cin == 0x9 || cin == 0xA || cin == 0xB || cin == 0xE ? 3 : cin == 0xC || cin == 0xD ? 2 : 1;
+            for (int i = 0; i < nfd; i++)
+                if (write(fds[i], m, (size_t)len) < 0 && errno != EAGAIN) { close(fds[i]); fds[i] = fds[--nfd]; i--; }
+        }
+        usleep(1000);
+    }
+    return 0;
+}
 static void *midi_thread(void *arg)
 {
     (void)arg;
@@ -2388,7 +2480,7 @@ static void mix_input(int b, int ev)
 static void tracks_input(int b, int ev)
 {
     if (ev == EV_RELEASE) return;
-    int nrows = ntr + 3;
+    int nrows = ntr + 4;
     if (b == B_UP || b == B_DOWN) {
         int d = b == B_DOWN ? 1 : -1;
         if (held(B_Y) && ui.tr_row < ntr) {                      /* Y + up / down: move the track */
@@ -2411,13 +2503,19 @@ static void tracks_input(int b, int ev)
             if (!confirm(800 + ui.tr_row, "REMOVE TRACK")) return;
             tr_remove(ui.tr_row);
             if (ui.k >= ntr) ui.k = ntr - 1;
-            if (ui.tr_row >= ntr + 3) ui.tr_row = ntr + 2;
+            if (ui.tr_row >= ntr + 4) ui.tr_row = ntr + 3;
             toast("TRACK REMOVED");
             ui.dirty = 1;
         }
     } else if (b == B_A) {
-        int ty = ui.tr_row - ntr;                                  /* 0 synth, 1 drums, 2 AMB-1 */
-        int i = tr_add(ty == 0 ? TT_SYN : ty == 1 ? TT_DRM : TT_AMB);
+        int ty = ui.tr_row - ntr;                                  /* 0 synth, 1 drums, 2 AMB-1, 3 MIDI */
+        int i = tr_add(ty == 0 || ty == 3 ? TT_SYN : ty == 1 ? TT_DRM : TT_AMB);
+        if (i >= 0 && ty == 3) {                                   /* a MIDI track: a synth part, its own sound off, a free channel */
+            int used[17] = {0}, ch = 1, c, l;
+            for (int j = 0; j < ntr; j++) if (ph_type(trp[j]) != TT_AMB) { ph_api(trp[j])->get_midi(ph_k(trp[j]), &c, &l); used[c] = 1; }
+            while (ch < 16 && used[ch]) ch++;
+            ph_api(trp[i])->set_midi(ph_k(trp[i]), ch, 0);
+        }
         if (i < 0) toast(ntr >= MAXTR ? "16 TRACKS ALREADY" : ty == 0 ? "12 SYNTHS AT MOST" : ty == 1 ? "4 DRUM TRACKS AT MOST" : "ONE AMB-1 TRACK");
         else { char m[40], l[8]; tr_label(l, i); sprintf(m, "TRACK %s ADDED", l); toast(m); ui.tr_row = ntr + ty; ui.dirty = 1; }
     }
@@ -2474,6 +2572,7 @@ static void project_new(void)
     transport(0);
     panic_all();
     for (int i = 0; i < NINST; i++) IN[i]->init();
+    for (int ph = 0; ph < NPHYS; ph++) IN[0]->set_midi((uint32_t)ph, 0, 1);
     for (int i = 0; i < NPAT; i++) pat_empty(&pats[i]);
     pat_cur = 0; pat_queue = -1; chain_on = 0;
     memset(chain, -1, sizeof chain); chain[0] = 0;
@@ -3258,7 +3357,7 @@ static void draw_tracks_screen(void)
     sprintf(s, "%d / 16   synths %d/12  drums %d/4  AMB-1 %d/1", ntr, nsyn, ndrm, amb_active);
     text_r(SW - 12, 56, s, C_DIM, 0);
     const int vis = 15, rh = 24;
-    int nrows = ntr + 3, top = ui.tr_row - vis + 1;
+    int nrows = ntr + 4, top = ui.tr_row - vis + 1;
     if (top < 0) top = 0;
     for (int j = 0; j < vis && top + j < nrows; j++) {
         int r = top + j, y = 80 + j * rh;
@@ -3285,7 +3384,7 @@ static void draw_tracks_screen(void)
 #endif
             if (r == ui.tr_row) text_r(SW - 16, y, "A open  X remove  Y+U/D move", C_DIM, 0);
         } else {
-            static const char *const AN[3] = {"+ ADD SYNTH TRACK", "+ ADD DRUM TRACK", "+ ADD AMB-1 (generative ambient)"};
+            static const char *const AN[4] = {"+ ADD SYNTH TRACK", "+ ADD DRUM TRACK", "+ ADD AMB-1 (generative ambient)", "+ ADD MIDI TRACK (to a USB synth)"};
             text_at(16, y, AN[r - ntr], C_GREEN, 0);
         }
     }
@@ -3535,9 +3634,55 @@ static void draw_help(void)
     }
 }
 
+/* the start: every segment lit for a moment, as a Game & Watch powering on, then the name (any button: on) */
+static void text_scaled(int x, int y, const char *s, rgb_t c, int sc)   /* the large font, sc times bigger */
+{
+    SDL_SetTextureColorMod(font_l, c.r, c.g, c.b);
+    for (; *s; s++, x += FONT_L_W * sc) {
+        int g = (unsigned char)*s;
+        if (g < 32 || g > 126) g = '?';
+        SDL_Rect src = {(g - 32) * FONT_L_W, 0, FONT_L_W, FONT_L_H}, dst = {x, y, FONT_L_W * sc, FONT_L_H * sc};
+        SDL_RenderCopy(ren, font_l, &src, &dst);
+    }
+}
+static void draw_splash(Uint32 t)               /* t: ms since the start */
+{
+    int all = t < 650;                           /* first: everything on (the ACL test of a Game & Watch) */
+    rgb_t ink = all ? C_TXT : C_GHOST;
+    fill(0, 0, SW, 26, C_HDR);
+    fill(0, 26, SW, 2, C_BEZEL);
+    for (int i = 0; i < 4; i++) seg7(SW / 2 - 150 + i * 76 + (i > 1 ? 20 : 0), 60, 56, 96, 10, all ? 8 : -1, C_TXT, C_GHOST);
+    fill(SW / 2 - 4, 90, 9, 9, ink);
+    fill(SW / 2 - 4, 122, 9, 9, ink);
+    for (int i = 0; i < 16; i++) fill(40 + i * 35, 190, 30, 14, all ? PAL[i % 8] : C_GHOST);
+    for (int l = 0; l < 4; l++) for (int i = 0; i < 24; i++) fill(60 + i * 22 + l * 3, 220 + l * 14, 6, 6, all ? C_TXT : C_GHOST);
+    if (!all) {
+        int w = (int)strlen("SEGMENT") * FONT_L_W * 3;
+        int k = iclamp((int)(t - 650) / 70, 0, 7);  /* the letters come on one by one */
+        char nm[8] = "SEGMENT";
+        nm[k] = 0;
+        fill(SW / 2 - w / 2 - 14, 290, w + 28, 84, C_STRIP);
+        text_scaled(SW / 2 - w / 2, 296, nm, C_TITLE, 3);
+        if (t > 1200) {
+            char v[64];
+            snprintf(v, sizeof v, "groovebox  %s", APP_VERSION);
+            text_c(SW / 2, 386, v, C_TXT, 0);
+            text_c(SW / 2, 408, "SLOOP . AMB-1 . TONITOR . JIANT . GR!MM . HORTATOR", C_DIM, 0);
+        }
+    }
+    fill(0, SH - 38, SW, 2, C_BEZEL);
+    fill(0, SH - 36, SW, 36, C_PANEL);
+    text_c(SW / 2, SH - 26, t > 1200 ? "press any button" : "", C_DIM, 0);
+}
 static void draw(void)
 {
     now_ms = SDL_GetTicks();
+    if (splash_until && (Sint32)(splash_until - now_ms) > 0) {
+        col(C_BG);
+        SDL_RenderClear(ren);
+        draw_splash(now_ms - (splash_until - 2600));
+        return;
+    }
     col(C_BG);
     SDL_RenderClear(ren);
 #ifdef SB_LCD
@@ -3723,6 +3868,7 @@ int main(int argc, char **argv)
         if (keys) run_keys(keys);
         ext_poll_all();
         if (getenv("SLOOPBOX_FAKEMIDI")) { midi_on = 1; strcpy(midi_name, "AKAI MPK Mini Mk II"); for (const char *q = getenv("SLOOPBOX_FAKEMIDI"); *q; ) { int n = (int)strtol(q, (char **)&q, 10); if (n > 0 && n < 128) { midi_held[n] = 1; midi_ph[n] = CP(); if (n < 52) midi_lane_t[n - 36] = SDL_GetTicks() | 1; } while (*q == ',') q++; } }   /* (test hook) */
+        if (getenv("SLOOPBOX_SPLASH")) splash_until = SDL_GetTicks() + 2600 - (Uint32)atoi(getenv("SLOOPBOX_SPLASH"));   /* (test hook) */
         if (getenv("SLOOPBOX_VOL")) { sys_vol = atoi(getenv("SLOOPBOX_VOL")); sys_vol_t = SDL_GetTicks() | 1; }   /* (test hook) */
         if (getenv("SLOOPBOX_HELP")) { bmask[B_SEL] = 1; ui.sel_used = 0; ui.sel_t = 0; SDL_Delay(500); }
         draw();
@@ -3742,10 +3888,18 @@ int main(int argc, char **argv)
     system("echo '--- asound'; cat /proc/asound/cards; cat /etc/asound.conf ~/.asoundrc 2>/dev/null | head -40 >&2");
 
     { pthread_t mt; pthread_create(&mt, 0, midi_thread, 0); pthread_detach(mt); }   /* USB MIDI in */
+    { pthread_t ot; pthread_create(&ot, 0, midi_out_thread, 0); pthread_detach(ot); }   /* USB MIDI out */
     { pthread_t vt; pthread_create(&vt, 0, vol_thread, 0); pthread_detach(vt); }    /* the system volume */
     SDL_GameControllerAddMappingsFromFile("gamecontrollerdb.txt");
     Uint32 autosave_t = SDL_GetTicks() + 60000;
+    if (!getenv("SLOOPBOX_TEST")) splash_until = SDL_GetTicks() + 2600;   /* the start screen */
     Uint32 test_end = 0;
+    if (getenv("SLOOPBOX_MIDICH")) {            /* test hook: "track:channel:sound" */
+        int k = 0, c = 0, l = 1;
+        sscanf(getenv("SLOOPBOX_MIDICH"), "%d:%d:%d", &k, &c, &l);
+        lock(); ph_api(trp[k])->set_midi(ph_k(trp[k]), c, l); unlock();
+    }
+
     if (getenv("SLOOPBOX_TEST")) {                 /* test hook: play N seconds; "chain" plays A, B (empty), A, B... */
         test_end = SDL_GetTicks() + (Uint32)atoi(getenv("SLOOPBOX_TEST")) * 1000u;
         lock();

@@ -1,4 +1,4 @@
-SEGMENT 0.7 - groovebox à la manette pour R36S (ArkOS)
+SEGMENT 0.8.0 - groovebox à la manette pour R36S (ArkOS)
 ======================================================
 (anciennement SLOOPBOX)
 
@@ -14,6 +14,38 @@ est propre à SEGMENT) :
 - HORTATOR (GPL-3.0) : 4 kits de batterie H.ANALOG, H.TRX, H.EFM, H.MODERN.
 - AMB-1 (charlesvestal/fm1-amb, MPL-2.0) de Charles Vestal : machine ambient
   générative inspirée de Music for Airports.
+
+NOUVEAU DANS LA 0.8.0
+---------------------
+- Écran d'intro au démarrage (tous les segments allumés, puis le nom) ;
+  n'importe quel bouton le passe.
+- MIDI OUT : chaque piste peut jouer un synthé ou une boîte à rythmes branché
+  en USB, sur le canal de ton choix (voir SORTIE MIDI plus bas).
+- Pistes MIDI : TRACKS > « + ADD MIDI TRACK » ajoute une piste qui ne joue
+  que vers l'extérieur.
+
+NOUVEAU DANS LA 0.7.3
+---------------------
+- Les boutons suivent tout seuls le réglage de la console (celui
+  d'EmulationStation, es_input.cfg) : A, B, X, Y comme dans les menus.
+- BUTTON SETUP est bien gardé au redémarrage (segment.cfg est réécrit sur
+  place : renommer un fichier pouvait échouer sur la carte SD). Fait une fois,
+  il passe avant le réglage de la console.
+
+NOUVEAU DANS LA 0.7.2
+---------------------
+- Clavier MIDI branché : l'écran LIVE montre un piano de 3 octaves (les
+  touches jouées s'allument, les notes tenues sont écrites), ou 16 pads sur
+  une piste batterie.
+- Si la sortie son se coupe (un appareil USB branché en cours de route),
+  SEGMENT la rouvre tout seul sur la sortie de la console.
+
+NOUVEAU DANS LA 0.7.1
+---------------------
+- Le volume (boutons de la console) s'affiche en haut à droite, et en grand
+  pendant une seconde quand il change.
+- Son coupé avec un clavier USB branché : SEGMENT reprend la sortie de la
+  console si celle du système ne marche pas (segment.cfg : audio_out).
 
 NOUVEAU DANS LA 0.7
 -------------------
@@ -233,6 +265,24 @@ SEGMENT le trouve tout seul, même branché en cours de route : un message
 - Les 8 potards (CC 1 à 8, ou 70 à 77) règlent les 8 réglages ENG de la piste
   (page SOUND) ; sur AMB-1, les 4 premiers tournent les potards de sa page.
 
+SORTIE MIDI (piloter un synthé externe)
+---------------------------------------
+Branche le synthé (ou une interface MIDI USB) sur le port OTG, comme un
+clavier. Tous les appareils MIDI USB branchés reçoivent les notes, même
+branchés en cours de route.
+- Page SOUND d'une piste, deux lignes en haut :
+  MIDI OUT : OFF ou CH 1 à 16, le canal sur lequel la piste envoie ses notes.
+  SOUND    : ON (la console joue aussi) ou OFF (la piste ne joue que dehors).
+- TRACKS > « + ADD MIDI TRACK » : une piste déjà réglée sur SOUND OFF et sur
+  le premier canal libre. Son nom devient « MIDI n ».
+- Ce qui part : les notes du séquenceur (avec slides et arpèges), ce que tu
+  joues en LIVE ou au clavier MIDI sur cette piste. Une piste batterie envoie
+  ses voies sur les notes General MIDI (kick 36, snare 38, charleston fermé
+  42, ouvert 46...), comprises par la plupart des boîtes à rythmes.
+- Les réglages sont gardés dans le projet.
+- Si le synthé externe est en avance ou en retard sur la console, règle
+  midi_out_delay dans segment.cfg (en millisecondes, 25 par défaut).
+
 SAMPLES (tes propres sons)
 --------------------------
 1. Mets tes fichiers .wav dans ports/segment/samples/ sur la carte SD.
@@ -290,7 +340,8 @@ sauvegardé tout seul et rechargé au démarrage.
 
 SI LES BOUTONS NE RÉPONDENT PAS OU SONT INVERSÉS
 ------------------------------------------------
-- Le plus simple : écran FILE > BUTTON SETUP > A, puis appuie sur le
+- Par défaut, SEGMENT prend le réglage de la console (EmulationStation).
+- Sinon : écran FILE > BUTTON SETUP > A, puis appuie sur le
   bouton de DROITE, du BAS, du HAUT et de GAUCHE comme demandé. C'est
   enregistré dans segment.cfg (START annule).
 - Ou à la main : layout_xbox = 1 dans segment.cfg inverse A/B et X/Y.

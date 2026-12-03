@@ -30,13 +30,14 @@ static void a_sound_load(uint32_t k, uint32_t eng, uint32_t preset, const int16_
     memcpy(t->p, p, sizeof t->p);
     if (k < NPART) fm6_track_loaded(t);
 }
-static void a_note_on(uint32_t k, uint32_t note, uint32_t vel) { if (k < NPART) input_on(&trk[k], note, vel); }
-static void a_note_off(uint32_t k, uint32_t note) { if (k < NPART) input_off(&trk[k], note); }
+static void a_note_on(uint32_t k, uint32_t note, uint32_t vel) { if (k < NPART) { input_on(&trk[k], note, vel); if (sbx_mch[k]) midi_out_note(sbx_mch[k] - 1u, note, vel ? vel : 1u); } }   /* (played: out too) */
+static void a_note_off(uint32_t k, uint32_t note) { if (k < NPART) { input_off(&trk[k], note); if (sbx_mch[k]) midi_out_note(sbx_mch[k] - 1u, note, 0); } }
 static void a_drum_hit(uint32_t k, uint32_t lane, uint32_t vel)
 {
     if (k < NPART || k >= NTRK) return;
     dk_cur = k - NPART;
-    drum_on(LANE_NOTE[lane % DRUM_LANES], vel);
+    if (!(sbx_local_off >> k & 1u)) drum_on(LANE_NOTE[lane % DRUM_LANES], vel);
+    if (sbx_mch[k]) { midi_out_note(sbx_mch[k] - 1u, LANE_NOTE[lane % DRUM_LANES], vel ? vel : 1u); midi_out_note(sbx_mch[k] - 1u, LANE_NOTE[lane % DRUM_LANES], 0); }
 }
 static void a_param_changed(uint32_t k, uint32_t id)
 {
@@ -56,5 +57,5 @@ const sb_api_t SB_API_NAME = {
     trk, a_init, a_render, a_play, a_panic, a_playing, a_position, a_clock, a_set_g, a_get_g, a_set_master,
     a_set_engine, a_apply_preset, a_sound_load, a_note_on, a_note_off, a_drum_hit, a_param_changed, a_set_fill,
     a_track_desc, a_lock_desc, a_lock_set, a_track_empty, a_steps_clear, sb_drum_g, sb_drum_g_set, sb_threads_start, sb_chunk_begin, sb_chunk_end,
-    ext_need, ext_build, ext_commit, sb_user_slot, sb_punch, sb_punch_cur, sb_punch_name, sb_slice_view, sb_chop_get, sb_chop_set,
+    ext_need, ext_build, ext_commit, sb_user_slot, sb_punch, sb_punch_cur, sb_punch_name, sb_slice_view, sb_chop_get, sb_chop_set, sb_midi_out_pop, sb_set_midi, sb_get_midi,
 };

@@ -44,6 +44,9 @@ typedef struct {
     int (*slice_view)(uint32_t k, uint8_t *peaks, int np, uint16_t *starts, int *ns, uint32_t *playing);   /* SLICE / CHOP kit view: 1 + source */
     int (*chop_get)(uint32_t u, uint32_t *pos, int max, uint32_t *len);   /* user slot u's slices by hand */
     int (*chop_set)(uint32_t u, const uint32_t *pos, int n);
+    int (*midi_out_pop)(uint32_t *pkt);              /* a USB MIDI packet SLOOP sent out (0: none left) */
+    void (*set_midi)(uint32_t k, int ch, int local); /* track k: MIDI OUT channel 1..16 (0 OFF), its own sound on/off */
+    void (*get_midi)(uint32_t k, int *ch, int *local);
 } sb_api_t;
 extern const sb_api_t sb_api_0, sb_api_1, sb_api_2, sb_api_3;
 #endif

@@ -33,6 +33,16 @@ static struct { volatile uint32_t notes, buttons; } fm1_in;
 static void fm1_irq_off(void) {}
 static void fm1_irq_on(void) {}
 #include "core.h"
+/* SLOOPBOX: MIDI OUT. Each track its channel (sbx_mch, 0 OFF) and its own sound on or off (sbx_local_off: a MIDI track);
+ * what SLOOP sends out (usb.c midi_out_event: USB MIDI packets) goes into a ring the host empties to its MIDI ports */
+static uint8_t sbx_mch[NTRK];
+static uint32_t sbx_local_off;
+static uint32_t sbx_mo_q[512];
+static volatile uint32_t sbx_mo_w, sbx_mo_r;
+static void sbx_mo_push(uint32_t pkt)
+{
+    if (sbx_mo_w - sbx_mo_r < 512u) { sbx_mo_q[sbx_mo_w % 512u] = pkt; __atomic_store_n(&sbx_mo_w, sbx_mo_w + 1u, __ATOMIC_RELEASE); }
+}
 #include "engines.c"
 #include "drums.c"
 #include "params.c"
@@ -306,6 +316,21 @@ static int sb_chop_set(uint32_t u, const uint32_t *pos, int n)
 static void sb_punch(int fx) { punch.req = (int8_t)(fx >= 0 && fx < (int)PUNCH_NFX ? fx : -1); punch.keybit = 0; }
 static int sb_punch_cur(void) { return punch.req; }
 static const char *sb_punch_name(int fx) { return fx >= 0 && fx < (int)PUNCH_NFX ? PUNCH_NAME[fx] : ""; }
+static int sb_midi_out_pop(uint32_t *pkt)
+{
+    if (__atomic_load_n(&sbx_mo_w, __ATOMIC_ACQUIRE) == sbx_mo_r) return 0;
+    *pkt = sbx_mo_q[sbx_mo_r % 512u];
+    sbx_mo_r++;
+    return 1;
+}
+static void sb_set_midi(uint32_t k, int ch, int local)   /* track k's MIDI OUT channel (0 OFF) and its own sound */
+{
+    if (k >= NTRK) return;
+    if ((int)sbx_mch[k] != ch) { seq_out_track_off(&trk[k]); sbx_mch[k] = (uint8_t)(ch >= 0 && ch <= 16 ? ch : 0); }
+    if (local) sbx_local_off &= ~(1u << k);
+    else { sbx_local_off |= 1u << k; panic_req |= 1u << k; }
+}
+static void sb_get_midi(uint32_t k, int *ch, int *local) { *ch = k < NTRK ? sbx_mch[k] : 0; *local = k < NTRK ? !(sbx_local_off >> k & 1u) : 1; }
 static void sb_render(int16_t *out)
 {
     static int32_t block[CTL * 2];

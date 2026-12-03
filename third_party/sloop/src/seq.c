@@ -77,7 +77,7 @@ static uint32_t trk_index(const track_t *t) { return (uint32_t)(t - trk); }
 
 static uint32_t trk_midi_ch(uint32_t i)    /* MIDI channel 0..15 of track i (keys -> MIDI out); 2.6: GLO > MIDI */
 {                                          /* (2.6: OFF is OFF, in and out: 0xFF, nothing sent) */
-    int32_t c = i < 3u ? song.g[G_CH1 + i] : i >= NPART ? song.g[G_DRCH] : 0;   /* (SLOOPBOX: parts 4..12 no MIDI) */
+    int32_t c = i < NTRK ? sbx_mch[i] : 0;    /* SLOOPBOX: each track its own MIDI OUT channel (0 OFF) */
     return c >= 1 && c <= 16 ? (uint32_t)c - 1u : 0xFFu;
 }
 /* a note on (vel > 0) / off to MIDI OUT on channel ch (trk_midi_ch: 0xFF, the track's MIDI OFF: nothing) */
@@ -108,7 +108,7 @@ static uint8_t mo_any;                     /* something was sent on since the la
 static void seq_out_on(const track_t *t, uint32_t note, uint32_t vel)
 {
     uint32_t i = trk_index(t) % NTRK;
-    if (!song.g[G_MIDI] || note > 127u)
+    if (note > 127u)                           /* (SLOOPBOX: the sequencer goes out on the tracks given a channel) */
         return;
     seq_out_off(t, note);                      /* played again while on: off first */
     if (trk_midi_ch(i) != mo_ch[i]) {          /* (its channel changed: what is on ends where it started) */
