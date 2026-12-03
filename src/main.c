@@ -46,7 +46,7 @@
 
 #define SW 640
 #define SH 480
-#define APP_VERSION "0.10.1"
+#define APP_VERSION "0.10.2"
 
 /* ------------------------------------------------------------------ colours --- */
 typedef struct { uint8_t r, g, b; } rgb_t;

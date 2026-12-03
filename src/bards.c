@@ -24,7 +24,7 @@ static const char *const BD_SCR_NAME[6] = {"BARDS", "SEQ", "LIVE", "FX", "SOUND"
 
 static struct bb_game bbg;
 static char bd_hint[48];                         /* the line the music pages show while you compose */
-static struct { uint8_t on, menu, menu_row; } bdu;
+static struct { uint8_t on, menu, menu_row, bag, bag_cur; } bdu;   /* bag: the cards view (X) */
 static rgb_t bd_save_pal[40];                    /* SEGMENT's colours, while the game wears its own */
 static SDL_Texture *bd_tfs, *bd_tfb, *bd_tj40, *bd_tj24, *bd_tpic[BDI_N], *bd_font_s_seg;
 static const rgb_t BD_INK = {23, 19, 15}, BD_PAPER = {233, 223, 196}, BD_RED = {214, 80, 66}, BD_GOLD = {214, 170, 80},
@@ -575,7 +575,7 @@ static void bd_start(void)                       /* FILE > PLAY BEAT & BARDS */
     bbu.msg = 0;
     bd_hint[0] = 0;
     bdu.on = 1;
-    bdu.menu = 0;
+    bdu.menu = 0; bdu.bag = 0;
     bd_theme(1);
     ui.scr = SCR_DUNGEON;
     ui.menu = 0;
@@ -587,7 +587,7 @@ static void bd_quit(int keep)                    /* leave the game: keep the son
     if (playing()) transport(0);
     bd_theme(0);
     bdu.on = 0;
-    bdu.menu = 0;
+    bdu.menu = 0; bdu.bag = 0;
     if (!keep) {
         bd_before_path(p);
         if (!proj_load(p)) { lock(); project_new(); unlock(); }
@@ -621,6 +621,20 @@ static void bd_input(int b, int ev)              /* the BARDS page */
     struct bb_game *g = &bbg;
     if (ev == EV_RELEASE) return;
     if (bdu.menu) { if (ev == EV_PRESS) bd_menu_input(b); return; }
+    if (bdu.bag) {                               /* the cards view: U/D through the bag, X or B closes */
+        if (b == B_X || b == B_B) { if (ev == EV_PRESS) bdu.bag = 0; return; }
+        int st = (b == B_DOWN || b == B_R2) ? 1 : (b == B_UP || b == B_L2) ? -1 : 0;
+        if (st && g->ncards) bdu.bag_cur = (uint8_t)iclamp((int)bdu.bag_cur + st, 0, g->ncards - 1);
+        if (b == B_A && ev == EV_PRESS && g->ncards) {   /* use it, where the list offers it (walking a biome) */
+            bd_build();
+            for (int i = 0; i < bbu.nopt; i++)
+                if (bbu.opt[i].kind == BO_BAG && bbu.opt[i].arg == bdu.bag_cur) { bdu.bag = 0; bbu.cur = (uint8_t)i; bd_do(&bbu.opt[i]); bd_build(); bd_hint_update(); return; }
+            bbu.msg = "CARDS ARE PLAYED WHILE WALKING A BIOME";
+            bdu.bag = 0;
+        }
+        return;
+    }
+    if (b == B_X && ev == EV_PRESS && g->screen != BB_DESTINY && g->screen != BB_PREP) { bdu.bag = 1; bdu.bag_cur = 0; return; }
     bd_tick();
     if (b == B_B && ev == EV_PRESS) {
         if (bbu.pose) { bbu.pose = 0; bd_build(); return; }
@@ -1021,6 +1035,30 @@ static void bd_draw_menu(void)
         bd_bc(SW / 2, y, M[i], on ? BD_INK : i >= 2 ? BD_GOLD : BD_PAPER);
     }
 }
+static void bd_draw_bag(void)                    /* the cards view: every card of the bag, what it does */
+{
+    const struct bb_game *g = &bbg;
+    char b[96];
+    fill(20, 40, 600, 400, BD_INK);
+    bd_frame(20, 40, 600, 400, BD_PAPER);
+    b[0] = 0; bb_cat(b, "The bag  "); bb_catn(b, g->ncards); bb_cat(b, "/7   gold "); bb_catn(b, g->gold);
+    bd_jt(36, 46, b, BD_PAPER, 0);
+    fill(32, 78, 576, 1, BD_DARK);
+    if (!g->ncards) { bd_bc(SW / 2, 200, "No card yet.", BD_DIM); bd_wrap(60, 240, 520, 3, "Cards come from chests, merchants, events and great rolls.", BD_DIM, 1); }
+    int cur = iclamp(bdu.bag_cur, 0, g->ncards ? g->ncards - 1 : 0);
+    for (int i = 0; i < g->ncards && i < 8; i++) {
+        int y = 86 + i * 26, c = g->cards[i], on = i == cur;
+        if (on) fill(32, y - 2, 576, 25, BD_PAPER);
+        b[0] = 0; bb_cat(b, bb_str(bb_t_card[c][0]));
+        bd_bt(42, y, b, on ? BD_INK : BD_PAPER);
+        text_r(600, y + 4, bb_str(bb_t_kind[bb_card_kind[c]]), on ? BD_INK : BD_GOLD, 0);
+    }
+    if (g->ncards) {
+        fill(32, 302, 576, 1, BD_DARK);
+        bd_wrap(40, 310, 560, 5, bb_str(bb_t_card[g->cards[cur]][1]), BD_PAPER, 1);
+    }
+    text_at(36, 416, "U/D  see a card     A  use it (walking a biome)     X or B  close", BD_DIM, 0);
+}
 static void bd_tick(void)                        /* the destiny: the next bard's D6, every BB_REVEAL_MS */
 {
     while (bbg.screen == BB_DESTINY && bbg.revealed < 4 && SDL_GetTicks() - bbu.reveal_t >= BB_REVEAL_MS) {
@@ -1057,8 +1095,9 @@ static void bd_page(void)                        /* the BARDS page */
     }
     fill(12, SH - 30, 616, 1, BD_DIM);
     if (bbu.msg) text_at(16, SH - 24, bbu.msg, BD_RED, 0);
-    else text_at(16, SH - 24, bd_walking() ? "D-PAD walk   L2/R2 choose   A ok   B menu   SELECT+R music" :
-                 "U/D choose   A ok   B menu   SELECT+R the music   START play", BD_DIM, 0);
+    else text_at(16, SH - 24, bd_walking() ? "D-PAD walk   L2/R2 choose   A ok   X bag   B menu" :
+                 "U/D choose   A ok   X bag   B menu   SELECT+R music   START play", BD_DIM, 0);
+    if (bdu.bag) bd_draw_bag();
     if (bdu.menu) bd_draw_menu();
 }
 
