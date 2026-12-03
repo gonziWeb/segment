@@ -17,6 +17,12 @@ OUT="$DIR/usb-test.txt"
   echo "=== MIDI ports (rawmidi)"; ls -l /dev/snd/midi* 2>&1; amidi -l 2>&1; aconnect -l 2>&1 | head -20
   echo "=== modules"; lsmod 2>/dev/null | grep -iE "snd|usb|midi"
   echo "=== kernel config (usb audio / midi)"; (zcat /proc/config.gz 2>/dev/null | grep -E "SND_USB_AUDIO|SND_RAWMIDI|SND_SEQ|USB_OTG|USB_DWC") || echo "(no /proc/config.gz)"
+  echo "=== ALSA config (what the system default output is)"; cat /etc/asound.conf 2>&1 | head -60; cat ~/.asoundrc 2>&1 | head -40; ls -la /home/ark/.asoundrc* /root/.asoundrc* 2>&1
+  aplay -l 2>&1; aplay -L 2>&1 | head -30
+  echo "=== mixer of the console's card"; amixer -c 0 scontrols 2>&1; amixer -c 0 sget 'Playback Path' 2>&1; amixer sget Playback 2>&1 | tail -3
+  echo "=== udev rules about sound / usb audio"; grep -ilE "sound|audio|asound" /etc/udev/rules.d/* /lib/udev/rules.d/* 2>/dev/null; grep -hiE "sound|audio|asound" /etc/udev/rules.d/* 2>/dev/null | head -20
+  echo "=== sound test on the default output (2 s)"; timeout 3 speaker-test -t sine -f 440 -l 1 2>&1 | head -8
+  echo "=== SEGMENT's log (last run)"; tail -15 "$DIR/log.txt" 2>&1
   echo "=== recent kernel messages"; dmesg 2>/dev/null | grep -iE "usb|audio|midi" | tail -40
   CARD=$(grep -m1 -i "usb" /proc/asound/cards | awk '{print $1}')
   if [ -n "$CARD" ]; then

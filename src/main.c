@@ -46,7 +46,7 @@
 
 #define SW 640
 #define SH 480
-#define APP_VERSION "0.7"
+#define APP_VERSION "0.7.1"
 
 /* ------------------------------------------------------------------ colours --- */
 typedef struct { uint8_t r, g, b; } rgb_t;
@@ -791,6 +791,7 @@ static uint8_t bmask[B_N];                    /* per source bit: 1 keys, 2 contr
 static Uint32 bnext[B_N];
 static int raw_map[B_N] = {8, 9, 10, 11, 1, 0, 2, 3, 4, 5, 6, 7, 12, 13};   /* R36S/ArkOS raw joystick guess (cfg) */
 static int layout_xbox;                        /* 0: Nintendo labels (R36S: A right, B bottom) */
+static int audio_out_cfg;                      /* segment.cfg audio_out: 0 the system's output (else the console's), 1 always the console's */
 static int face_map[4] = {-1, -1, -1, -1};     /* BUTTON SETUP: SDL's A, B, X, Y -> our button (segment.cfg btn_*) */
 static void cfg_set(const char *key, int v)     /* one setting of segment.cfg changed (the others as they were) */
 {
@@ -860,6 +861,7 @@ static void cfg_load(void)
             static const int FB[4] = {B_A, B_B, B_X, B_Y};
             for (int i = 0; i < 4; i++) if (k[4] == FN[i] && !k[5]) face_map[v] = FB[i];
         }
+        if (!strcmp(k, "audio_out")) audio_out_cfg = v;
         if (!strcmp(k, "audio_cores") && !getenv("SLOOPBOX_CORES")) { char c[16]; snprintf(c, sizeof c, "%d", v); setenv("SLOOPBOX_CORES", c, 1); }
         for (int b = 0; b < B_N; b++) {
             char n[32];
@@ -1878,6 +1880,49 @@ static void live_input(int b, int ev)
     if (ui.live_rec && !pl && !ui.live_down) move_step(ph, 1);   /* step entry: the next step */
 }
 
+/* ---- the system volume (the console's volume buttons, ArkOS's ALSA mixer): read with amixer, by a thread */
+static volatile int sys_vol = -1;
+static volatile Uint32 sys_vol_t;                /* when it last changed (the header's meter pops up) */
+static void *vol_thread(void *arg)
+{
+    (void)arg;
+    static const char *const VOLCTL[] = {"Playback", "Master", "PCM", "Speaker", "Headphone", "DAC", 0};
+    int ci = -1, last = -1;
+    for (;;) {
+        for (int i = ci < 0 ? 0 : ci; VOLCTL[i] && (ci < 0 || i == ci); i++) {
+            char cmd[96], ln[256];
+            snprintf(cmd, sizeof cmd, "amixer -M sget '%s' 2>/dev/null", VOLCTL[i]);
+            FILE *f = popen(cmd, "r");
+            if (!f) break;
+            int v = -1;
+            while (fgets(ln, sizeof ln, f)) {
+                char *a = strchr(ln, '[');
+                if (a && strchr(a, '%') && v < 0) v = atoi(a + 1);
+            }
+            pclose(f);
+            if (v >= 0) {
+                ci = i;
+                if (v != last && last >= 0) sys_vol_t = SDL_GetTicks();
+                last = v;
+                sys_vol = v;
+                break;
+            }
+        }
+        usleep(ci < 0 ? 5000000 : 300000);
+    }
+    return 0;
+}
+static int rk817_card(void)                      /* the console's own sound card (its index), -1 none */
+{
+    FILE *f = fopen("/proc/asound/cards", "r");
+    char ln[160];
+    int c = -1;
+    while (f && fgets(ln, sizeof ln, f))
+        if (strstr(ln, "rk817") || strstr(ln, "rockchip")) { c = atoi(ln); break; }
+    if (f) fclose(f);
+    return c;
+}
+
 /* ---- USB MIDI in (a keyboard on the OTG port: ALSA's raw MIDI, /dev/snd/midiC*D*). A thread reads it and plays at
  * once, under the audio lock: the notes on the track picked (a drum track: notes 36.. = its lanes, the MPK's pads),
  * recorded as LIVE records them when REC is on (LIVE screen, B); the knobs (CC 1..8, or 70..77) turn the track's
@@ -2596,9 +2641,17 @@ static void draw_header(void)
     text_c(px + 10, 5, s, bl ? C_STRIP : C_HDRTXT, 0);
     fill(px + 24, 3, 36, 20, C_STRIP);
     seg7_num(px + 57, 6, g_get(G_BPM), 3, 9, 14, 2, 2, C_TITLE, C_HGHOST);
-    sprintf(s, "%2u%%", cpu_pct > 99 ? 99 : cpu_pct);
-    text_at(px + 64, 5, s, cpu_pct > 80 ? C_PLAY : C_HDRTXT, 0);
-    if (ui.fill) text_at(px + 92, 5, "F", C_TITLE, 0);
+    {   /* the volume (the console's buttons): a speaker and its percent; the audio load instead when it runs high */
+        int vx = px + 64;
+        if (cpu_pct > 80) { sprintf(s, "CPU%2u", cpu_pct > 99 ? 99 : cpu_pct); text_at(vx, 5, s, C_PLAY, 0); }
+        else if (sys_vol >= 0) {
+            fill(vx, 10, 3, 6, C_HDRTXT);
+            for (int i = 0; i < 4; i++) fill(vx + 3 + i, 9 - i, 1, 8 + 2 * i, C_HDRTXT);
+            sprintf(s, "%d", sys_vol);
+            text_at(vx + 10, 5, s, C_HDRTXT, 0);
+        }
+    }
+    if (ui.fill) text_at(px + 102, 5, "F", C_TITLE, 0);
     if (playing()) { for (int i = 0; i < 7; i++) fill(SW - 18 + i * 2, 6 + i, 2, 14 - i * 2, C_TITLE); }
     else fill(SW - 18, 7, 12, 12, C_HDRTXT);
     sb_noshadow = 0;
@@ -3385,6 +3438,15 @@ static void draw(void)
     case SCR_FILE: draw_file(); break;
     }
     if (held(B_SEL) && !ui.sel_used && now_ms - ui.sel_t > 450) draw_help();
+    if (sys_vol >= 0 && sys_vol_t && now_ms - sys_vol_t < 1300) {   /* the volume buttons: a meter for a moment */
+        const int w = 300, h = 54, x = SW / 2 - w / 2, y = 196;
+        char s[24];
+        fill(x - 2, y - 2, w + 4, h + 4, C_TXT);
+        fill(x, y, w, h, C_BG);
+        sprintf(s, "VOLUME %d%%", sys_vol);
+        text_at(x + 12, y + 6, s, C_TXT, 0);
+        meter(x + 12, y + 28, w - 24, 18, sys_vol, 0, 100, C_PLAY);
+    }
     if (ui.toast[0] && (Sint32)(ui.toast_t - now_ms) > 0) {
         int w = text_w(ui.toast, 0) + 24;
         fill(SW / 2 - w / 2 - 2, 214, w + 4, 34, C_PLAY);
@@ -3517,6 +3579,7 @@ int main(int argc, char **argv)
         if (demo) { ui.step[0] = 8; ui.note[1] = 60; ui.top[1] = 70; ui.step[NPART] = 4; ui.lane[NPART] = 3; }
         if (keys) run_keys(keys);
         ext_poll_all();
+        if (getenv("SLOOPBOX_VOL")) { sys_vol = atoi(getenv("SLOOPBOX_VOL")); sys_vol_t = SDL_GetTicks() | 1; }   /* (test hook) */
         if (getenv("SLOOPBOX_HELP")) { bmask[B_SEL] = 1; ui.sel_used = 0; ui.sel_t = 0; SDL_Delay(500); }
         draw();
         SDL_RenderPresent(ren);
@@ -3532,11 +3595,29 @@ int main(int argc, char **argv)
     want.channels = 2;
     want.samples = 512;
     want.callback = audio_cb;
-    adev = SDL_OpenAudioDevice(0, 0, &want, &have, 0);
-    if (!adev) fprintf(stderr, "audio: %s\n", SDL_GetError());
-    else SDL_PauseAudioDevice(adev, 0);
+    {   /* the output: the system's (or the console's own when asked), else the console's own (a USB keyboard can make
+         * the system's default a card with no output: the MPK Mini shows as a USB "sound card") */
+        int rc = rk817_card();
+        char dv[32];
+        if (audio_out_cfg == 1 && rc >= 0 && !getenv("AUDIODEV")) { snprintf(dv, sizeof dv, "plughw:%d,0", rc); setenv("AUDIODEV", dv, 1); }
+        adev = SDL_OpenAudioDevice(0, 0, &want, &have, 0);
+        if (!adev && rc >= 0) {
+            fprintf(stderr, "audio: the default output failed (%s), the console's own instead\n", SDL_GetError());
+            snprintf(dv, sizeof dv, "plughw:%d,0", rc);
+            setenv("AUDIODEV", dv, 1);
+            adev = SDL_OpenAudioDevice(0, 0, &want, &have, 0);
+        }
+        if (!adev) fprintf(stderr, "audio: %s\n", SDL_GetError());
+        else {
+            fprintf(stderr, "audio: %s, device %s, %d Hz, %d ch, %d frames\n", SDL_GetCurrentAudioDriver(),
+                    getenv("AUDIODEV") ? getenv("AUDIODEV") : "default", have.freq, have.channels, have.samples);
+            SDL_PauseAudioDevice(adev, 0);
+        }
+        system("echo '--- asound'; cat /proc/asound/cards; cat /etc/asound.conf ~/.asoundrc 2>/dev/null | head -40 >&2");
+    }
 
     { pthread_t mt; pthread_create(&mt, 0, midi_thread, 0); pthread_detach(mt); }   /* USB MIDI in */
+    { pthread_t vt; pthread_create(&vt, 0, vol_thread, 0); pthread_detach(vt); }    /* the system volume */
     SDL_GameControllerAddMappingsFromFile("gamecontrollerdb.txt");
     Uint32 autosave_t = SDL_GetTicks() + 60000;
     Uint32 test_end = 0;
