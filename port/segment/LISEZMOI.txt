@@ -1,4 +1,4 @@
-SEGMENT 0.13.1 - groovebox à la manette pour R36S (ArkOS)
+SEGMENT 0.13.2 - groovebox à la manette pour R36S (ArkOS)
 ======================================================
 (anciennement SLOOPBOX)
 
@@ -24,6 +24,13 @@ est propre à SEGMENT) :
 - Banques DX7 pour le moteur FM6 : les 128 sons d'usine du FM-1
   (KingParamount/fm1-factory-presets) et 26 banques à thème
   (mene311/fm1-banks, MIT), soit 960 voix.
+
+NOUVEAU DANS LA 0.13.2
+----------------------
+L'intro (thèmes LCD et BLACK LCD) a ses deux couches d'écran : les
+  chiffres, les cases, les points et les textes projettent une ombre plus
+  profonde sur le fond, éclairé un peu plus au centre comme le reste de
+  l'appli.
 
 NOUVEAU DANS LA 0.13.1
 ----------------------

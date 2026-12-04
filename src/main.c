@@ -46,7 +46,7 @@
 
 #define SW 640
 #define SH 480
-#define APP_VERSION "0.13.1"
+#define APP_VERSION "0.13.2"
 
 /* ------------------------------------------------------------------ colours --- */
 typedef struct { uint8_t r, g, b; } rgb_t;
@@ -85,7 +85,7 @@ static rgb_t mix(rgb_t a, rgb_t b, int t) /* t 0..256 */
 static int ui_theme;                             /* FILE > THEME: 0 LCD, 1 DARK, 2 BEAT & BARDS, 3 PARCHMENT, 4 BLACK LCD (segment.cfg theme) */
 #define THEME_LCD() (ui_theme == 0 || ui_theme == 4)   /* (an LCD: its shadows, its glow) */
 #ifdef SB_LCD
-static int sb_noshadow;
+static int sb_noshadow, sb_shoff = 2;            /* (sb_shoff: how far below the shadow falls; deeper on the intro) */
 static int lum(rgb_t c) { return (c.r * 3 + c.g * 6 + c.b) / 10; }
 #endif
 static void fill(int x, int y, int w, int h, rgb_t c)
@@ -94,7 +94,7 @@ static void fill(int x, int y, int w, int h, rgb_t c)
 #ifdef SB_LCD
     {   /* a segment (dark or coloured: far from the LCD's grey) casts its shadow down-right */
         if (!sb_noshadow && THEME_LCD() && abs(lum(c) - lum(C_BG)) > 30 && w < 400 && h < 300) {
-            SDL_Rect sr = {x + 2, y + 2, w, h};
+            SDL_Rect sr = {x + sb_shoff, y + sb_shoff, w, h};
             col(C_SHADOW);
             SDL_RenderFillRect(ren, &sr);
         }
@@ -140,7 +140,7 @@ static int text_at(int x, int y, const char *s, rgb_t c, int big)
     {   /* the shadow of the characters on the reflector */
         if (!sb_noshadow && THEME_LCD() && abs(lum(c) - lum(C_BG)) > 30) {
             SDL_SetTextureColorMod(t, C_SHADOW.r, C_SHADOW.g, C_SHADOW.b);
-            int sx = x, o = big ? 2 : 1;
+            int sx = x, o = big ? sb_shoff : (sb_shoff + 1) / 2;
             for (const char *q = s; *q; q++, sx += w) {
                 int g = (unsigned char)*q;
                 if (g < 32 || g > 126) g = '?';
@@ -177,7 +177,8 @@ static void seg7(int x, int y, int w, int h, int t, int d, rgb_t on, rgb_t off)
     int keep = sb_noshadow, sh = !keep && THEME_LCD() && abs(lum(on) - lum(C_BG)) > 30;
     sb_noshadow = 1;                           /* (a one-pixel shadow: the segments are thin) */
     for (int k = 0; k < 7; k++) if (!(m >> k & 1)) fill(R[k][0], R[k][1], R[k][2], R[k][3], off);
-    if (sh) for (int k = 0; k < 7; k++) if (m >> k & 1) fill(R[k][0] + 1, R[k][1] + 1, R[k][2], R[k][3], C_SHADOW);
+    int so = sb_shoff > 2 ? sb_shoff : 1;
+    if (sh) for (int k = 0; k < 7; k++) if (m >> k & 1) fill(R[k][0] + so, R[k][1] + so, R[k][2], R[k][3], C_SHADOW);
     for (int k = 0; k < 7; k++) if (m >> k & 1) fill(R[k][0], R[k][1], R[k][2], R[k][3], on);
     sb_noshadow = keep;
 }
@@ -3694,6 +3695,18 @@ static void draw_help(void)
 /* the start: every segment lit for a moment, as a Game & Watch powering on, then the name (any button: on) */
 static void text_scaled(int x, int y, const char *s, rgb_t c, int sc)   /* the large font, sc times bigger */
 {
+#ifdef SB_LCD
+    if (!sb_noshadow && THEME_LCD() && abs(lum(c) - lum(C_BG)) > 30) {   /* its shadow on the reflector */
+        int o = sb_shoff > sc ? sb_shoff : sc;
+        SDL_SetTextureColorMod(font_l, C_SHADOW.r, C_SHADOW.g, C_SHADOW.b);
+        for (const char *q = s; *q; q++) {
+            int g = (unsigned char)*q;
+            if (g < 32 || g > 126) g = '?';
+            SDL_Rect src = {(g - 32) * FONT_L_W, 0, FONT_L_W, FONT_L_H}, dst = {x + (int)(q - s) * FONT_L_W * sc + o, y + o, FONT_L_W * sc, FONT_L_H * sc};
+            SDL_RenderCopy(ren, font_l, &src, &dst);
+        }
+    }
+#endif
     SDL_SetTextureColorMod(font_l, c.r, c.g, c.b);
     for (; *s; s++, x += FONT_L_W * sc) {
         int g = (unsigned char)*s;
@@ -3702,53 +3715,9 @@ static void text_scaled(int x, int y, const char *s, rgb_t c, int sc)   /* the l
         SDL_RenderCopy(ren, font_l, &src, &dst);
     }
 }
-static void draw_splash(Uint32 t)               /* t: ms since the start */
-{
-    int all = t < 650;                           /* first: everything on (the ACL test of a Game & Watch) */
-    rgb_t ink = all ? C_TXT : C_GHOST;
-    fill(0, 0, SW, 26, C_HDR);
-    fill(0, 26, SW, 2, C_BEZEL);
-    for (int i = 0; i < 4; i++) seg7(SW / 2 - 150 + i * 76 + (i > 1 ? 20 : 0), 60, 56, 96, 10, all ? 8 : -1, C_TXT, C_GHOST);
-    fill(SW / 2 - 4, 90, 9, 9, ink);
-    fill(SW / 2 - 4, 122, 9, 9, ink);
-    for (int i = 0; i < 16; i++) fill(40 + i * 35, 190, 30, 14, all ? PAL[i % 8] : C_GHOST);
-    for (int l = 0; l < 4; l++) for (int i = 0; i < 24; i++) fill(60 + i * 22 + l * 3, 220 + l * 14, 6, 6, all ? C_TXT : C_GHOST);
-    if (!all) {
-        int w = (int)strlen("SEGMENT") * FONT_L_W * 3;
-        int k = iclamp((int)(t - 650) / 70, 0, 7);  /* the letters come on one by one */
-        char nm[8] = "SEGMENT";
-        nm[k] = 0;
-        fill(SW / 2 - w / 2 - 14, 290, w + 28, 84, C_STRIP);
-        text_scaled(SW / 2 - w / 2, 296, nm, C_TITLE, 3);
-        if (t > 1200) {
-            char v[64];
-            snprintf(v, sizeof v, "groovebox  %s", APP_VERSION);
-            text_c(SW / 2, 386, v, C_TXT, 0);
-            text_c(SW / 2, 408, "SLOOP . AMB-1 . TONITOR . JIANT . GR!MM . HORTATOR", C_DIM, 0);
-        }
-    }
-    fill(0, SH - 38, SW, 2, C_BEZEL);
-    fill(0, SH - 36, SW, 36, C_PANEL);
-    text_c(SW / 2, SH - 26, t > 1200 ? "press any button" : "", C_DIM, 0);
-}
-static void draw(void)
-{
-    now_ms = SDL_GetTicks();
-    if (splash_until && (Sint32)(splash_until - now_ms) > 0) {
-        col(C_BG);
-        SDL_RenderClear(ren);
-        draw_splash(now_ms - (splash_until - 2600));
-        return;
-    }
-    col(C_BG);
-    SDL_RenderClear(ren);
-    if (bd_active()) {                          /* BEAT & BARDS: the game's night look */
-        bd_header();
-        if (ui.scr == SCR_DUNGEON) { bd_page(); goto bd_drawn; }
-        draw_tracks();
-        goto bd_screens;
-    }
 #ifdef SB_LCD
+static void lcd_glow(void)
+{
     if (THEME_LCD()) {   /* the LCD: lighter in the middle, as lit from behind */
         static SDL_Texture *bgt;
         static int bgt_theme = -1;
@@ -3769,6 +3738,71 @@ static void draw(void)
         }
         if (bgt) SDL_RenderCopy(ren, bgt, 0, 0);
     }
+}
+#else
+static void lcd_glow(void) {}
+#endif
+static void draw_splash(Uint32 t)               /* t: ms since the start */
+{
+    lcd_glow();                                  /* two layers: the segments in front, their shadow on the reflector behind */
+#ifdef SB_LCD
+    sb_shoff = 4;
+#endif
+    int all = t < 650;                           /* first: everything on (the ACL test of a Game & Watch) */
+    rgb_t ink = all ? C_TXT : C_GHOST;
+    fill(0, 0, SW, 26, C_HDR);
+    fill(0, 26, SW, 2, C_BEZEL);
+    for (int i = 0; i < 4; i++) seg7(SW / 2 - 150 + i * 76 + (i > 1 ? 20 : 0), 60, 56, 96, 10, all ? 8 : -1, C_TXT, C_GHOST);
+    fill(SW / 2 - 4, 90, 9, 9, ink);
+    fill(SW / 2 - 4, 122, 9, 9, ink);
+    for (int i = 0; i < 16; i++) fill(40 + i * 35, 190, 30, 14, all ? PAL[i % 8] : C_GHOST);
+    for (int l = 0; l < 4; l++) for (int i = 0; i < 24; i++) fill(60 + i * 22 + l * 3, 220 + l * 14, 6, 6, all ? C_TXT : C_GHOST);
+    if (!all) {
+        int w = (int)strlen("SEGMENT") * FONT_L_W * 3;
+        int k = iclamp((int)(t - 650) / 70, 0, 7);  /* the letters come on one by one */
+        char nm[8] = "SEGMENT";
+        nm[k] = 0;
+        fill(SW / 2 - w / 2 - 14, 290, w + 28, 84, C_STRIP);
+#ifdef SB_LCD
+        sb_noshadow = 1;
+#endif
+        text_scaled(SW / 2 - w / 2, 296, nm, C_TITLE, 3);
+#ifdef SB_LCD
+        sb_noshadow = 0;
+#endif
+        if (t > 1200) {
+            char v[64];
+            snprintf(v, sizeof v, "groovebox  %s", APP_VERSION);
+            text_c(SW / 2, 386, v, C_TXT, 0);
+            text_c(SW / 2, 408, "SLOOP . AMB-1 . TONITOR . JIANT . GR!MM . HORTATOR", C_DIM, 0);
+        }
+    }
+    fill(0, SH - 38, SW, 2, C_BEZEL);
+    fill(0, SH - 36, SW, 36, C_PANEL);
+    text_c(SW / 2, SH - 26, t > 1200 ? "press any button" : "", C_DIM, 0);
+#ifdef SB_LCD
+    sb_shoff = 2;
+#endif
+}
+static void draw(void)
+{
+    now_ms = SDL_GetTicks();
+    if (splash_until && (Sint32)(splash_until - now_ms) > 0) {
+        col(C_BG);
+        SDL_RenderClear(ren);
+        draw_splash(now_ms - (splash_until - 2600));
+        return;
+    }
+    col(C_BG);
+    SDL_RenderClear(ren);
+    if (bd_active()) {                          /* BEAT & BARDS: the game's night look */
+        bd_header();
+        if (ui.scr == SCR_DUNGEON) { bd_page(); goto bd_drawn; }
+        draw_tracks();
+        goto bd_screens;
+    }
+#ifdef SB_LCD
+    lcd_glow();
 #endif
     draw_header();
     draw_tracks();
