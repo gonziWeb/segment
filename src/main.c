@@ -46,7 +46,7 @@
 
 #define SW 640
 #define SH 480
-#define APP_VERSION "0.13.0"
+#define APP_VERSION "0.13.1"
 
 /* ------------------------------------------------------------------ colours --- */
 typedef struct { uint8_t r, g, b; } rgb_t;
@@ -82,7 +82,8 @@ static rgb_t mix(rgb_t a, rgb_t b, int t) /* t 0..256 */
     rgb_t o = {(uint8_t)(a.r + ((b.r - a.r) * t >> 8)), (uint8_t)(a.g + ((b.g - a.g) * t >> 8)), (uint8_t)(a.b + ((b.b - a.b) * t >> 8))};
     return o;
 }
-static int ui_theme;                             /* FILE > THEME: 0 LCD, 1 DARK, 2 BEAT & BARDS, 3 PARCHMENT (segment.cfg theme) */
+static int ui_theme;                             /* FILE > THEME: 0 LCD, 1 DARK, 2 BEAT & BARDS, 3 PARCHMENT, 4 BLACK LCD (segment.cfg theme) */
+#define THEME_LCD() (ui_theme == 0 || ui_theme == 4)   /* (an LCD: its shadows, its glow) */
 #ifdef SB_LCD
 static int sb_noshadow;
 static int lum(rgb_t c) { return (c.r * 3 + c.g * 6 + c.b) / 10; }
@@ -92,7 +93,7 @@ static void fill(int x, int y, int w, int h, rgb_t c)
     if (w <= 0 || h <= 0) return;
 #ifdef SB_LCD
     {   /* a segment (dark or coloured: far from the LCD's grey) casts its shadow down-right */
-        if (!sb_noshadow && !ui_theme && lum(c) < lum(C_BG) - 30 && w < 400 && h < 300) {
+        if (!sb_noshadow && THEME_LCD() && abs(lum(c) - lum(C_BG)) > 30 && w < 400 && h < 300) {
             SDL_Rect sr = {x + 2, y + 2, w, h};
             col(C_SHADOW);
             SDL_RenderFillRect(ren, &sr);
@@ -137,7 +138,7 @@ static int text_at(int x, int y, const char *s, rgb_t c, int big)
     int w = big ? FONT_L_W : FONT_S_W, h = big ? FONT_L_H : FONT_S_H;
 #ifdef SB_LCD
     {   /* the shadow of the characters on the reflector */
-        if (!sb_noshadow && !ui_theme && lum(c) < lum(C_BG) - 30) {
+        if (!sb_noshadow && THEME_LCD() && abs(lum(c) - lum(C_BG)) > 30) {
             SDL_SetTextureColorMod(t, C_SHADOW.r, C_SHADOW.g, C_SHADOW.b);
             int sx = x, o = big ? 2 : 1;
             for (const char *q = s; *q; q++, sx += w) {
@@ -173,7 +174,7 @@ static void seg7(int x, int y, int w, int h, int t, int d, rgb_t on, rgb_t off)
     const int R[7][4] = {{x + t, y, w - 2 * t, t},           {x + w - t, y + t, t, hh - t},     {x + w - t, y + hh + t, t, hh - t},
                          {x + t, y + 2 * hh, w - 2 * t, t},   {x, y + hh + t, t, hh - t},        {x, y + t, t, hh - t},
                          {x + t, y + hh, w - 2 * t, t}};
-    int keep = sb_noshadow, sh = !keep && lum(on) < lum(C_BG) - 30;
+    int keep = sb_noshadow, sh = !keep && THEME_LCD() && abs(lum(on) - lum(C_BG)) > 30;
     sb_noshadow = 1;                           /* (a one-pixel shadow: the segments are thin) */
     for (int k = 0; k < 7; k++) if (!(m >> k & 1)) fill(R[k][0], R[k][1], R[k][2], R[k][3], off);
     if (sh) for (int k = 0; k < 7; k++) if (m >> k & 1) fill(R[k][0] + 1, R[k][1] + 1, R[k][2], R[k][3], C_SHADOW);
@@ -909,7 +910,7 @@ static void cfg_load(void)
         }
         if (!strcmp(k, "audio_out")) audio_out_cfg = v;
         if (!strcmp(k, "midi_out_delay")) midi_out_delay = iclamp(v, 0, 200);
-        if (!strcmp(k, "theme")) ui_theme = iclamp(v, 0, 3);
+        if (!strcmp(k, "theme")) ui_theme = iclamp(v, 0, 4);
         if (!strcmp(k, "buttons_set") && v) face_cfg = 1;
         if (!strcmp(k, "audio_cores") && !getenv("SLOOPBOX_CORES")) { char c[16]; snprintf(c, sizeof c, "%d", v); setenv("SLOOPBOX_CORES", c, 1); }
         for (int b = 0; b < B_N; b++) {
@@ -2603,7 +2604,8 @@ static void project_new(void)
 #define FR_GAME (NPROJ + 8)                  /* PLAY BEAT & BARDS (src/bards.c) */
 static void bd_start(void);
 static void theme_apply(int n);
-static const char *const THEME_NAME[4] = {"LCD", "DARK", "BEAT & BARDS", "PARCHMENT"};
+static const char *const THEME_NAME[5] = {"LCD", "DARK", "BEAT & BARDS", "PARCHMENT", "BLACK LCD"};
+static const int THEME_ORDER[5] = {0, 4, 1, 2, 3};   /* (the order L/R goes through them) */
 #define FR_QUIT (NPROJ + 9)
 #define FR_N (NPROJ + 10)
 static char bnames[128][SMPL_NAME];
@@ -2681,7 +2683,9 @@ static void file_input(int b, int ev)
     } else if (ui.file_row == FR_BTN && b == B_A && ev == EV_PRESS) {
         ui.bsetup = 1;
     } else if (ui.file_row == FR_THEME && (b == B_LEFT || b == B_RIGHT || b == B_A) && ev == EV_PRESS) {
-        theme_apply((ui_theme + (b == B_LEFT ? 3 : 1)) % 4);
+        int o = 0;
+        for (int i = 0; i < 5; i++) if (THEME_ORDER[i] == ui_theme) o = i;
+        theme_apply(THEME_ORDER[(o + (b == B_LEFT ? 4 : 1)) % 5]);
         cfg_set("theme", ui_theme);
     } else if (ui.file_row == FR_GAME && b == B_A && ev == EV_PRESS) {
         bd_start();
@@ -2749,7 +2753,7 @@ static void draw_fx(void)
 /* the themes: every colour of the screen, the tracks' colours; BEAT & BARDS and PARCHMENT take the game's font too */
 static void theme_apply(int n)
 {
-    static const rgb_t T[4][BD_NVARS + 8] = {
+    static const rgb_t T[5][BD_NVARS + 8] = {
         {{176, 186, 158}, {167, 178, 148}, {169, 179, 150}, {148, 159, 130}, {26, 34, 24}, {80, 92, 70}, {14, 20, 12},
          {222, 64, 50}, {204, 48, 40}, {40, 112, 52}, {166, 176, 147}, {150, 161, 132}, {77, 78, 83}, {44, 44, 48},
          {224, 224, 216}, {10, 10, 12}, {250, 190, 60}, {117, 31, 40}, {166, 177, 148}, {38, 36, 30},
@@ -2765,13 +2769,18 @@ static void theme_apply(int n)
         {{233, 223, 196}, {222, 211, 182}, {214, 202, 172}, {190, 177, 146}, {23, 19, 15}, {110, 98, 80}, {10, 9, 7},
          {163, 25, 27}, {163, 25, 27}, {60, 96, 48}, {218, 206, 176}, {205, 193, 163}, {23, 19, 15}, {44, 38, 31},
          {233, 223, 196}, {10, 9, 7}, {214, 170, 80}, {163, 25, 27}, {222, 211, 182}, {40, 34, 28},
-         {163, 25, 27}, {40, 70, 120}, {150, 100, 20}, {50, 100, 50}, {120, 40, 100}, {20, 100, 110}, {110, 80, 30}, {80, 60, 130}}};
+         {163, 25, 27}, {40, 70, 120}, {150, 100, 20}, {50, 100, 50}, {120, 40, 100}, {20, 100, 110}, {110, 80, 30}, {80, 60, 130}},
+        /* BLACK LCD: a negative display (a Casio's black face), light segments casting their shadow, a gunmetal case */
+        {{30, 33, 37}, {37, 40, 45}, {35, 38, 43}, {56, 60, 66}, {214, 218, 216}, {128, 134, 136}, {246, 248, 246},
+         {120, 210, 232}, {236, 92, 82}, {122, 212, 142}, {35, 38, 42}, {12, 13, 15}, {84, 86, 90}, {52, 54, 58},
+         {226, 229, 230}, {8, 9, 11}, {232, 234, 236}, {140, 144, 150}, {40, 43, 48}, {28, 28, 32},
+         {238, 124, 84}, {104, 172, 242}, {232, 184, 84}, {124, 204, 112}, {222, 114, 194}, {92, 204, 204}, {204, 174, 112}, {172, 144, 242}}};
     static SDL_Texture *seg_font;
-    n = iclamp(n, 0, 3);
+    n = iclamp(n, 0, 4);
     for (int i = 0; i < BD_NVARS; i++) *BD_PAL_VARS[i] = T[n][i];
     for (int i = 0; i < 8; i++) ((rgb_t *)PAL)[i] = T[n][BD_NVARS + i];
     if (!seg_font) seg_font = font_s;
-    if (n >= 2) { bd_gfx_init(); if (bd_tfs) font_s = bd_tfs; }
+    if (n == 2 || n == 3) { bd_gfx_init(); if (bd_tfs) font_s = bd_tfs; }
     else font_s = seg_font;
     ui_theme = n;
 }
@@ -3740,8 +3749,11 @@ static void draw(void)
         goto bd_screens;
     }
 #ifdef SB_LCD
-    if (!ui_theme) {   /* the LCD: lighter in the middle, as lit from behind */
+    if (THEME_LCD()) {   /* the LCD: lighter in the middle, as lit from behind */
         static SDL_Texture *bgt;
+        static int bgt_theme = -1;
+        if (bgt && bgt_theme != ui_theme) { SDL_DestroyTexture(bgt); bgt = 0; }
+        bgt_theme = ui_theme;
         if (!bgt) {
             static uint32_t px[160 * 120];
             for (int y = 0; y < 120; y++)

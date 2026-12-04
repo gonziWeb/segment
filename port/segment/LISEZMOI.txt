@@ -1,4 +1,4 @@
-SEGMENT 0.13.0 - groovebox à la manette pour R36S (ArkOS)
+SEGMENT 0.13.1 - groovebox à la manette pour R36S (ArkOS)
 ======================================================
 (anciennement SLOOPBOX)
 
@@ -25,9 +25,15 @@ est propre à SEGMENT) :
   (KingParamount/fm1-factory-presets) et 26 banques à thème
   (mene311/fm1-banks, MIT), soit 960 voix.
 
+NOUVEAU DANS LA 0.13.1
+----------------------
+Thème BLACK LCD (theme = 4) : un écran LCD négatif, comme le cadran noir
+  d'une montre Casio : fond noir, segments clairs qui font leur ombre dessous,
+  boîtier gris métal. Il vient juste après LCD dans FILE > THEME.
+
 NOUVEAU DANS LA 0.13.0
 ----------------------
-Thèmes : FILE > THEME (gauche/droite), gardé dans segment.cfg (theme = 0..3).
+Thèmes : FILE > THEME (gauche/droite), gardé dans segment.cfg (theme = 0..4).
   LCD (l'écran vert d'origine), DARK (sombre), BEAT & BARDS (la nuit du jeu :
   encre, papier, rouge, sa police) et PARCHMENT (le papier des gravures, sa
   police).
