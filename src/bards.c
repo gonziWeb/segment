@@ -318,7 +318,7 @@ static void bo_label(char *b, const struct bo *o)
     int a = o->arg, c;
     b[0] = 0;
     switch (o->kind) {
-    case BO_FATE: bb_cat(b, bbu.confirm ? "OCT+ again: tracks 1-4 cleared" : "Let fate decide"); break;
+    case BO_FATE: bb_cat(b, bbu.confirm ? "A again: start (tracks 1-4 cleared)" : "Let fate decide"); break;
     case BO_VILLAGE: bb_cat(b, "To the village"); break;
     case BO_VILLAGE_OPT:
         c = bb_village_choice(g, bb_vbard(g), a);
@@ -519,7 +519,7 @@ static void bd_label(char *b, const struct bo *o)
     case 0: bb_cat(b, "Length: "); bb_catn(b, bbg.nb); bb_cat(b, " biomes"); break;
     case 1: bb_cat(b, "Guidance: "); bb_cat(b, LV[bbg.level % 3]); break;
     case 2: bb_cat(b, "Roles: "); bb_cat(b, bbg.level ? (bbg.advanced ? "on" : "off") : "- (not for apprentices)"); break;
-    default: bb_cat(b, "Play: "); bb_cat(b, bbg.play ? "the game does all" : "I compose"); break;
+    default: bb_cat(b, "Music: "); bb_cat(b, bbg.play ? "the game writes it" : "I write it myself"); break;
     }
 }
 static void bd_quit(int keep);
@@ -1042,7 +1042,18 @@ static int bd_body(char *b)
         bd_jt(250 + bd_jw("Beat ", 1), 36, "&", BD_RED, 1);
         bd_jt(250 + bd_jw("Beat & ", 1), 36, "Bards", BD_PAPER, 1);
         bd_side(96, 3, g->play ? "Four bards, four tracks. Dice decide, the game writes." : "Four bards, four tracks. Dice decide, you compose.", BD_DIM);
-        bd_side_s(170, 4, "A journey: fate gives the tempo, the key and the chords; the village, a loop; each biome a new section; the tavern, the song.", BD_DIM);
+        {                                        /* what the setting under the cursor does */
+            static const char *const HELP[6] = {
+                "Length: how many biomes before the tavern. More biomes, more sections in the song.",
+                "Guidance: Apprentice, easy keys and scrolls given; Journeyman; Master, the hardest.",
+                "Roles: each biome gets a role in the song: break, build-up, climax, back to the theme. Not for apprentices.",
+                "Music: 'I write it myself', the page tells you what to do and you compose (tempo and key are set); "
+                "'the game writes it', every scroll, card and change is written into the tracks for you.",
+                "Let fate decide: tempo, key, chords and the four bards. Press A twice: a new project, the bards' 4 tracks.",
+                "Leave the game: back to SEGMENT."};
+            int h = bbu.cur < 6 ? bbu.cur : 4;
+            bd_side_s(170, 5, HELP[h], bbu.cur == 3 ? BD_PAPER : BD_DIM);
+        }
         return 280;
     case BB_DESTINY:
         bd_jc(SW / 2, 34, "Fate has spoken", BD_PAPER, 1);
@@ -1291,6 +1302,7 @@ static void bd_page(void)                        /* the BARDS page */
     fill(12, SH - 30, 616, 1, BD_DIM);
     if (bbu.msg) text_at(16, SH - 24, bbu.msg, BD_RED, 0);
     else text_at(16, SH - 24, bd_walking() ? "UP/DOWN walk  L/R turn  L2/R2 choose  A ok  X bag  B menu" :
+                 bbg.screen == BB_PREP ? "U/D choose   L/R change   A ok   B menu" :
                  "U/D choose   A ok   X bag   B menu   SELECT+R music   START play", BD_DIM, 0);
     if (bdu.bag) bd_draw_bag();
     if (bdu.menu) bd_draw_menu();

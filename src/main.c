@@ -46,7 +46,7 @@
 
 #define SW 640
 #define SH 480
-#define APP_VERSION "0.12.0"
+#define APP_VERSION "0.13.0"
 
 /* ------------------------------------------------------------------ colours --- */
 typedef struct { uint8_t r, g, b; } rgb_t;
@@ -82,6 +82,7 @@ static rgb_t mix(rgb_t a, rgb_t b, int t) /* t 0..256 */
     rgb_t o = {(uint8_t)(a.r + ((b.r - a.r) * t >> 8)), (uint8_t)(a.g + ((b.g - a.g) * t >> 8)), (uint8_t)(a.b + ((b.b - a.b) * t >> 8))};
     return o;
 }
+static int ui_theme;                             /* FILE > THEME: 0 LCD, 1 DARK, 2 BEAT & BARDS, 3 PARCHMENT (segment.cfg theme) */
 #ifdef SB_LCD
 static int sb_noshadow;
 static int lum(rgb_t c) { return (c.r * 3 + c.g * 6 + c.b) / 10; }
@@ -91,7 +92,7 @@ static void fill(int x, int y, int w, int h, rgb_t c)
     if (w <= 0 || h <= 0) return;
 #ifdef SB_LCD
     {   /* a segment (dark or coloured: far from the LCD's grey) casts its shadow down-right */
-        if (!sb_noshadow && lum(c) < lum(C_BG) - 30 && w < 400 && h < 300) {
+        if (!sb_noshadow && !ui_theme && lum(c) < lum(C_BG) - 30 && w < 400 && h < 300) {
             SDL_Rect sr = {x + 2, y + 2, w, h};
             col(C_SHADOW);
             SDL_RenderFillRect(ren, &sr);
@@ -136,7 +137,7 @@ static int text_at(int x, int y, const char *s, rgb_t c, int big)
     int w = big ? FONT_L_W : FONT_S_W, h = big ? FONT_L_H : FONT_S_H;
 #ifdef SB_LCD
     {   /* the shadow of the characters on the reflector */
-        if (!sb_noshadow && lum(c) < lum(C_BG) - 30) {
+        if (!sb_noshadow && !ui_theme && lum(c) < lum(C_BG) - 30) {
             SDL_SetTextureColorMod(t, C_SHADOW.r, C_SHADOW.g, C_SHADOW.b);
             int sx = x, o = big ? 2 : 1;
             for (const char *q = s; *q; q++, sx += w) {
@@ -908,6 +909,7 @@ static void cfg_load(void)
         }
         if (!strcmp(k, "audio_out")) audio_out_cfg = v;
         if (!strcmp(k, "midi_out_delay")) midi_out_delay = iclamp(v, 0, 200);
+        if (!strcmp(k, "theme")) ui_theme = iclamp(v, 0, 3);
         if (!strcmp(k, "buttons_set") && v) face_cfg = 1;
         if (!strcmp(k, "audio_cores") && !getenv("SLOOPBOX_CORES")) { char c[16]; snprintf(c, sizeof c, "%d", v); setenv("SLOOPBOX_CORES", c, 1); }
         for (int b = 0; b < B_N; b++) {
@@ -2597,10 +2599,13 @@ static void project_new(void)
 #define FR_USR (NPROJ + 1)
 #define FR_BTN (NPROJ + 5)
 #define FR_INPUT (NPROJ + 6)
-#define FR_GAME (NPROJ + 7)                  /* PLAY BEAT & BARDS (src/bards.c) */
+#define FR_THEME (NPROJ + 7)                 /* THEME: L/R */
+#define FR_GAME (NPROJ + 8)                  /* PLAY BEAT & BARDS (src/bards.c) */
 static void bd_start(void);
-#define FR_QUIT (NPROJ + 8)
-#define FR_N (NPROJ + 9)
+static void theme_apply(int n);
+static const char *const THEME_NAME[4] = {"LCD", "DARK", "BEAT & BARDS", "PARCHMENT"};
+#define FR_QUIT (NPROJ + 9)
+#define FR_N (NPROJ + 10)
 static char bnames[128][SMPL_NAME];
 static const int BS_BTN[4] = {B_A, B_B, B_X, B_Y};
 static const char *const BS_WHERE[4] = {"RIGHT", "BOTTOM", "TOP", "LEFT"};
@@ -2675,6 +2680,9 @@ static void file_input(int b, int ev)
         }
     } else if (ui.file_row == FR_BTN && b == B_A && ev == EV_PRESS) {
         ui.bsetup = 1;
+    } else if (ui.file_row == FR_THEME && (b == B_LEFT || b == B_RIGHT || b == B_A) && ev == EV_PRESS) {
+        theme_apply((ui_theme + (b == B_LEFT ? 3 : 1)) % 4);
+        cfg_set("theme", ui_theme);
     } else if (ui.file_row == FR_GAME && b == B_A && ev == EV_PRESS) {
         bd_start();
     } else if (ui.file_row == FR_QUIT && b == B_A && ev == EV_PRESS) {
@@ -2738,6 +2746,35 @@ static void draw_fx(void)
 }
 
 #include "bards.c"                        /* BEAT & BARDS: the game (FILE > PLAY BEAT & BARDS) */
+/* the themes: every colour of the screen, the tracks' colours; BEAT & BARDS and PARCHMENT take the game's font too */
+static void theme_apply(int n)
+{
+    static const rgb_t T[4][BD_NVARS + 8] = {
+        {{176, 186, 158}, {167, 178, 148}, {169, 179, 150}, {148, 159, 130}, {26, 34, 24}, {80, 92, 70}, {14, 20, 12},
+         {222, 64, 50}, {204, 48, 40}, {40, 112, 52}, {166, 176, 147}, {150, 161, 132}, {77, 78, 83}, {44, 44, 48},
+         {224, 224, 216}, {10, 10, 12}, {250, 190, 60}, {117, 31, 40}, {166, 177, 148}, {38, 36, 30},
+         {206, 70, 34}, {34, 92, 178}, {190, 112, 8}, {36, 116, 54}, {180, 52, 142}, {16, 118, 138}, {128, 90, 16}, {104, 64, 166}},
+        {{14, 15, 20}, {26, 28, 36}, {38, 41, 52}, {52, 56, 70}, {226, 228, 236}, {120, 124, 140}, {255, 255, 255},
+         {255, 214, 64}, {240, 80, 80}, {90, 220, 120}, {20, 21, 28}, {8, 8, 12}, {24, 26, 33}, {38, 41, 52},
+         {226, 228, 236}, {6, 6, 9}, {255, 214, 64}, {60, 64, 82}, {30, 32, 42}, {34, 34, 40},
+         {255, 140, 60}, {70, 200, 255}, {210, 110, 255}, {170, 230, 70}, {255, 100, 150}, {80, 230, 200}, {250, 200, 80}, {140, 150, 255}},
+        {{23, 19, 15}, {34, 29, 24}, {44, 38, 31}, {64, 56, 46}, {233, 223, 196}, {140, 130, 108}, {250, 242, 220},
+         {214, 170, 80}, {196, 44, 38}, {150, 180, 110}, {30, 26, 21}, {23, 19, 15}, {23, 19, 15}, {40, 34, 28},
+         {233, 223, 196}, {10, 9, 7}, {214, 170, 80}, {233, 223, 196}, {30, 26, 21}, {44, 38, 31},
+         {233, 223, 196}, {196, 44, 38}, {214, 170, 80}, {170, 160, 136}, {222, 120, 90}, {150, 180, 110}, {200, 190, 160}, {180, 100, 70}},
+        {{233, 223, 196}, {222, 211, 182}, {214, 202, 172}, {190, 177, 146}, {23, 19, 15}, {110, 98, 80}, {10, 9, 7},
+         {163, 25, 27}, {163, 25, 27}, {60, 96, 48}, {218, 206, 176}, {205, 193, 163}, {23, 19, 15}, {44, 38, 31},
+         {233, 223, 196}, {10, 9, 7}, {214, 170, 80}, {163, 25, 27}, {222, 211, 182}, {40, 34, 28},
+         {163, 25, 27}, {40, 70, 120}, {150, 100, 20}, {50, 100, 50}, {120, 40, 100}, {20, 100, 110}, {110, 80, 30}, {80, 60, 130}}};
+    static SDL_Texture *seg_font;
+    n = iclamp(n, 0, 3);
+    for (int i = 0; i < BD_NVARS; i++) *BD_PAL_VARS[i] = T[n][i];
+    for (int i = 0; i < 8; i++) ((rgb_t *)PAL)[i] = T[n][BD_NVARS + i];
+    if (!seg_font) seg_font = font_s;
+    if (n >= 2) { bd_gfx_init(); if (bd_tfs) font_s = bd_tfs; }
+    else font_s = seg_font;
+    ui_theme = n;
+}
 static void handle(int b, int ev)
 {
     if (bd_handle(b, ev)) return;              /* (the game: its page and its keys first) */
@@ -3434,9 +3471,8 @@ static void draw_file(void)
 {
     text_at(12, 56, "PROJECTS", C_PLAY, 0);
     for (int i = 0; i < FR_N; i++) {
-        int y = 78 + i * 21;
-        if (i == FR_USR) text_at(12, y - 2, "", C_DIM, 0);
-        if (ui.file_row == i) fill(8, y - 3, 404, 20, C_GRID2);
+        int y = 76 + i * 19;
+        if (ui.file_row == i) fill(8, y - 2, 404, 18, C_GRID2);
         char s[160];
         if (i < NPROJ) {
             sprintf(s, "PROJECT %d", i + 1);
@@ -3453,6 +3489,11 @@ static void draw_file(void)
             if (ui.file_row == i) text_r(406, y, slot_name[k][0] ? "A pick  X empty" : "A pick", C_DIM, 0);
         } else if (i == FR_BTN) text_at(16, y, "BUTTON SETUP (A, B, X, Y)", C_TXT, 0);
         else if (i == FR_INPUT) text_at(16, y, "INPUT TEST (press anything)", C_DIM, 0);
+        else if (i == FR_THEME) {
+            text_at(16, y, "THEME", C_TXT, 0);
+            text_at(128, y, THEME_NAME[ui_theme], C_PLAY, 0);
+            if (ui.file_row == i) text_r(406, y, "< L/R >", C_DIM, 0);
+        }
         else if (i == FR_GAME) { text_at(16, y, "PLAY BEAT & BARDS", C_PLAY, 0); text_at(176, y, "four bards, a journey, a song", C_DIM, 0); }
         else text_at(16, y, "QUIT  (or SELECT + START)", C_TXT, 0);
     }
@@ -3699,7 +3740,7 @@ static void draw(void)
         goto bd_screens;
     }
 #ifdef SB_LCD
-    {   /* the LCD: lighter in the middle, as lit from behind */
+    if (!ui_theme) {   /* the LCD: lighter in the middle, as lit from behind */
         static SDL_Texture *bgt;
         if (!bgt) {
             static uint32_t px[160 * 120];
@@ -3871,6 +3912,7 @@ int main(int argc, char **argv)
     }
     font_s = font_tex(FONT_S_BITS, FONT_S_W, FONT_S_H);
     font_l = font_tex(FONT_L_BITS, FONT_L_W, FONT_L_H);
+    if (ui_theme) theme_apply(ui_theme);          /* (segment.cfg's theme) */
     if (shot) {
         if (demo && getenv("SLOOPBOX_SHOT_RUN")) {      /* let the engines run a while (AMB-1 grows) */
             transport(1);

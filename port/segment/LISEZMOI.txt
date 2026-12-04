@@ -1,4 +1,4 @@
-SEGMENT 0.12.0 - groovebox à la manette pour R36S (ArkOS)
+SEGMENT 0.13.0 - groovebox à la manette pour R36S (ArkOS)
 ======================================================
 (anciennement SLOOPBOX)
 
@@ -24,6 +24,17 @@ est propre à SEGMENT) :
 - Banques DX7 pour le moteur FM6 : les 128 sons d'usine du FM-1
   (KingParamount/fm1-factory-presets) et 26 banques à thème
   (mene311/fm1-banks, MIT), soit 960 voix.
+
+NOUVEAU DANS LA 0.13.0
+----------------------
+Thèmes : FILE > THEME (gauche/droite), gardé dans segment.cfg (theme = 0..3).
+  LCD (l'écran vert d'origine), DARK (sombre), BEAT & BARDS (la nuit du jeu :
+  encre, papier, rouge, sa police) et PARCHMENT (le papier des gravures, sa
+  police).
+Beat & Bards : la préparation est plus claire. Le réglage « Music » dit
+  « I write it myself » (tu composes, la page te guide) ou « the game writes
+  it » (le jeu écrit tout), et l'aide du réglage choisi s'affiche sous le
+  titre. Plus de « OCT+ » (bouton du FM-1) : on confirme avec A.
 
 NOUVEAU DANS LA 0.12.0
 ----------------------
@@ -363,8 +374,9 @@ Préparation (haut/bas choisit, gauche/droite change) :
             Master
   Roles     (pas pour les apprentis) chaque biome a un rôle : break, montée,
             apogée, retour au thème
-  Play      I compose : la page dit quoi faire, tu composes (tempo et tonalité
-            sont réglés) ; the game does all : le jeu écrit tout lui-même
+  Music     I write it myself : la page dit quoi faire, tu composes (tempo et
+            tonalité sont réglés) ; the game writes it : le jeu écrit tout
+            lui-même. L'aide de chaque réglage s'affiche sous le titre.
   Let fate decide (A deux fois) : un projet vide, les 4 pistes des bardes.
 
 Le voyage :
