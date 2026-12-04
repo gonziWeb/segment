@@ -1,4 +1,4 @@
-SEGMENT 0.11.0 - groovebox à la manette pour R36S (ArkOS)
+SEGMENT 0.12.0 - groovebox à la manette pour R36S (ArkOS)
 ======================================================
 (anciennement SLOOPBOX)
 
@@ -24,6 +24,18 @@ est propre à SEGMENT) :
 - Banques DX7 pour le moteur FM6 : les 128 sons d'usine du FM-1
   (KingParamount/fm1-factory-presets) et 26 banques à thème
   (mene311/fm1-banks, MIT), soit 960 voix.
+
+NOUVEAU DANS LA 0.12.0
+----------------------
+Beat & Bards : la vue subjective reprend celle du jeu sur le site web, avec
+  ses images (dépôt beat-and-dungeon, branche refonte) : le chemin au sol sur
+  les cases de la carte, les arbres, roseaux, rochers et buissons debout tout
+  autour, une petite haie entre deux cases qui se touchent sans passage, le
+  paysage lointain tout autour (bosquets, marais, montagnes), et les lieux à
+  visiter dessinés debout sur leur case (la troupe, l'échoppe, le coffre, le
+  feu de camp, le poteau de la sortie). Mêmes trois couleurs, même trame et
+  même brume que sur le site. La vue est plus grande (à gauche), la carte à
+  droite. Un pas glisse en 0,28 s, un quart de tour en 0,22 s.
 
 NOUVEAU DANS LA 0.11.0
 ----------------------
@@ -484,6 +496,7 @@ LICENCES
 SEGMENT, SLOOP, TONITOR, JIANT, GR!MM, HORTATOR, MELODEE, X0X, FM-106 :
 GPL-3.0 (LICENSE). BEAT & BARDS : règles, textes et écriture musicale de
 Beat & Bards pour FM-1 (Gonzi Audio, GPL-3.0), gravures du jeu (Gonzi Audio),
+images de la vue subjective (beat-and-dungeon, Gonzi Audio, MIT),
 polices VT323 et Jacquard 24 (SIL OFL 1.1). Programmes d'usine du Prophet-5 : données de Sequential ;
 sons du CZ-1 : données de Casio (fournies avec Melodee). Banques DX7 :
 mene311/fm1-banks (MIT), KingParamount/fm1-factory-presets (capture CC0).
